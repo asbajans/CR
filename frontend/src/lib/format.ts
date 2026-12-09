@@ -29,6 +29,29 @@ export const toLocalInput = (value?: string | Date | null) => {
 
 export const fromLocalInput = (value: string) => new Date(value).toISOString();
 
+export const toLocalDate = (value?: string | Date | null) =>
+  value ? toLocalInput(value).slice(0, 10) : '';
+
+export const toLocalTime = (value?: string | Date | null) =>
+  value ? toLocalInput(value).slice(11, 16) : '';
+
+export const snapTimeToQuarter = (value: string) => {
+  if (!value) return value;
+  const [hours, minutes] = value.split(':').map(Number);
+  if (Number.isNaN(hours) || Number.isNaN(minutes)) return value;
+  const total = Math.round((hours * 60 + minutes) / 15) * 15;
+  const hh = String(Math.floor(total / 60) % 24).padStart(2, '0');
+  const mm = String(total % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+};
+
+export const snapToQuarter = (value: string) => {
+  if (!value) return value;
+  const [datePart, timePart] = value.split('T');
+  if (!timePart) return snapTimeToQuarter(value);
+  return `${datePart}T${snapTimeToQuarter(timePart)}`;
+};
+
 export const isToday = (value?: string | Date | null) => {
   if (!value) return false;
   const d = new Date(value);
@@ -56,6 +79,12 @@ export const APPT_TYPE_LABEL: Record<string, string> = {
   TREATMENT: 'Tedavi',
 };
 
+export const SALES_STATUS_LABEL: Record<string, string> = {
+  SOLD: 'Satış Oldu',
+  NEGATIVE: 'Olumsuz',
+  CALLBACK: 'Tekrar Aranacak',
+};
+
 export const VISIT_STATUS_LABEL: Record<string, string> = {
   WAITING: 'Bekliyor',
   IN_PROGRESS: 'İşlemde',
@@ -70,6 +99,9 @@ export const LEAD_STATUS_LABEL: Record<string, string> = {
   TREATMENT_APPROVED: 'Tedavi Onaylandı',
   APPOINTMENT_BOOKED: 'Randevu Alındı',
   SOLD: 'Satıldı',
+  IRRELEVANT: 'Alakasız',
+  PRICE_HIGH: 'Fiyat Yüksek',
+  CALLBACK: 'Tekrar Aranacak',
 };
 
 export const PLAN_STATUS_LABEL: Record<string, string> = {
@@ -120,7 +152,12 @@ export const statusTone = (status: string): Tone => {
     case 'CANCELLED':
     case 'NO_SHOW':
     case 'OVERDUE':
+    case 'IRRELEVANT':
       return 'red';
+    case 'PRICE_HIGH':
+      return 'amber';
+    case 'CALLBACK':
+      return 'violet';
     case 'MEETING':
       return 'violet';
     case 'EXAMINATION':

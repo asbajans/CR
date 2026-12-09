@@ -3,6 +3,7 @@ import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { Prisma } from '@prisma/client';
+import { changePatientLeadStatuses, logConversionEvent } from '../lib/tracking';
 import { z } from 'zod';
 
 const router = Router();
@@ -139,14 +140,14 @@ router.post(
             id: string;
             amount: Prisma.Decimal;
             paidAmount: Prisma.Decimal;
-            plan: { patientId: string };
+            plan: { id: string; patientId: string; campaignId: string | null };
           }
         | null = null;
 
       if (data.invoiceId) {
         invoice = await tx.invoice.findUnique({
           where: { id: data.invoiceId },
-          include: { plan: { select: { patientId: true } } },
+          include: { plan: { select: { id: true, patientId: true, campaignId: true } } },
         });
         if (!invoice) {
           throw Object.assign(new Error('Fatura bulunamadı'), { statusCode: 404 });
@@ -194,6 +195,34 @@ router.post(
 
       return collection;
     });
+
+    const paidInvoice = data.invoiceId
+      ? await prisma.invoice.findUnique({
+          where: { id: data.invoiceId },
+          include: { plan: { select: { id: true, patientId: true, campaignId: true } } },
+        })
+      : null;
+
+    if (paidInvoice && paidInvoice.status === 'PAID') {
+      await changePatientLeadStatuses({
+        patientId: paidInvoice.plan.patientId,
+        status: 'SOLD',
+        changedById: req.user!.id,
+        note: 'Tahsilat ile fatura tamamen ödendi',
+        planId: paidInvoice.plan.id,
+        value: Number(paidInvoice.amount),
+      });
+    } else {
+      await logConversionEvent({
+        type: 'PAYMENT_RECEIVED',
+        patientId: result.patientId,
+        campaignId: paidInvoice?.plan.campaignId || null,
+        planId: paidInvoice?.plan.id || null,
+        invoiceId: data.invoiceId || null,
+        value: data.amount,
+        payload: { methodId: data.methodId, invoiceStatus: paidInvoice?.status || null },
+      });
+    }
 
     res.status(201).json({ success: true, data: result });
   })

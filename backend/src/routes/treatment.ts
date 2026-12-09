@@ -2,28 +2,56 @@ import { Router, Request, Response } from 'express';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
+import { changePatientLeadStatuses } from '../lib/tracking';
 import { z } from 'zod';
 
 const router = Router();
 
 const planItemSchema = z.object({
   toothNo: z.string().optional(),
-  serviceId: z.string().optional(),
+  serviceId: z.string().uuid().optional(),
+  tariffItemId: z.string().uuid().optional(),
+  code: z.string().optional(),
   treatment: z.string().min(1),
   price: z.string(),
   quantity: z.number().min(1).default(1),
+  vatRate: z.coerce.number().min(0).max(100).optional(),
+  discount: z.coerce.number().min(0).optional(),
+  total: z.coerce.number().min(0).optional(),
   stepOrder: z.number().min(1).default(1),
 });
 
 const treatmentPlanSchema = z.object({
   patientId: z.string().uuid(),
   doctorId: z.string().optional(),
+  tariffId: z.string().uuid().optional().nullable(),
   totalPrice: z.string(),
   discount: z.string().optional(),
+  subtotal: z.string().optional(),
+  vatAmount: z.string().optional(),
+  grandTotal: z.string().optional(),
+  currency: z.string().optional(),
+  notes: z.string().optional(),
   paymentPlan: z.record(z.any()).optional(),
   channel: z.string().optional(),
   campaignId: z.string().uuid().optional().nullable(),
   items: z.array(planItemSchema),
+});
+
+const treatmentPlanUpdateSchema = z.object({
+  doctorId: z.string().optional().nullable(),
+  tariffId: z.string().uuid().optional().nullable(),
+  totalPrice: z.string().optional(),
+  discount: z.string().optional(),
+  subtotal: z.string().optional().nullable(),
+  vatAmount: z.string().optional(),
+  grandTotal: z.string().optional().nullable(),
+  currency: z.string().optional(),
+  notes: z.string().optional().nullable(),
+  paymentPlan: z.record(z.any()).optional().nullable(),
+  channel: z.string().optional(),
+  campaignId: z.string().uuid().optional().nullable(),
+  items: z.array(planItemSchema).optional(),
 });
 
 const statusEnum = z.enum(['DRAFT', 'APPROVED', 'IN_PROGRESS', 'COMPLETED']);
@@ -37,14 +65,15 @@ const includeRelations = {
 } as const;
 
 async function resolveChannel(patientId: string, channel?: string, campaignId?: string | null) {
-  if (channel) return { channel, campaignId: campaignId ?? null };
   const lead = await prisma.lead.findFirst({
     where: { patientId },
     orderBy: { createdAt: 'asc' },
     select: { source: true, campaignId: true },
   });
-  if (lead) return { channel: lead.source, campaignId: campaignId ?? lead.campaignId };
-  return { channel: channel || 'Bilinmiyor', campaignId: campaignId ?? null };
+  return {
+    channel: channel || lead?.source || 'Bilinmiyor',
+    campaignId: campaignId ?? lead?.campaignId ?? null,
+  };
 }
 
 router.use(authMiddleware);
@@ -89,14 +118,14 @@ router.get(
       include: { ...includeRelations, doctor: { select: { id: true, name: true, role: true } } },
     });
     if (!plan) {
-      return res.status(404).json({ success: false, message: 'Tedavi planı bulunamadı' });
+      return res.status(404).json({ success: false, message: 'Tedavi planÄ± bulunamadÄ±' });
     }
     // Doctors can only access plans assigned to them (or created by them)
     if (req.user!.role === 'DENTIST') {
       const isAssigned = plan.doctorId && plan.doctorId === req.user!.id;
       const isCreator = plan.createdById === req.user!.id;
       if (!isAssigned && !isCreator) {
-        return res.status(403).json({ success: false, message: 'Bu tedavi planına erişim izniniz yok' });
+        return res.status(403).json({ success: false, message: 'Bu tedavi planÄ±na eriÅŸim izniniz yok' });
       }
     }
     res.json({ success: true, data: plan });
@@ -116,18 +145,33 @@ router.post(
         doctorId: data.doctorId || null,
         totalPrice: parseFloat(data.totalPrice),
         discount: data.discount ? parseFloat(data.discount) : 0,
+        subtotal: data.subtotal ? parseFloat(data.subtotal) : undefined,
+        vatAmount: data.vatAmount ? parseFloat(data.vatAmount) : 0,
+        grandTotal: data.grandTotal ? parseFloat(data.grandTotal) : undefined,
+        currency: data.currency || 'TRY',
+        notes: data.notes,
+        tariffId: data.tariffId || null,
         paymentPlan: data.paymentPlan ?? undefined,
         channel: resolved.channel,
         campaignId: resolved.campaignId,
         items: {
-          create: data.items.map((item) => ({
-            toothNo: item.toothNo,
-            serviceId: item.serviceId || undefined,
-            treatment: item.treatment,
-            price: parseFloat(item.price),
-            quantity: item.quantity,
-            stepOrder: item.stepOrder,
-          })),
+          create: data.items.map((item) => {
+            const price = parseFloat(item.price);
+            const discount = item.discount ?? 0;
+            return {
+              toothNo: item.toothNo,
+              serviceId: item.serviceId || undefined,
+              tariffItemId: item.tariffItemId || undefined,
+              code: item.code,
+              treatment: item.treatment,
+              price,
+              quantity: item.quantity,
+              vatRate: item.vatRate ?? 0,
+              discount,
+              total: item.total ?? Math.max(0, price * item.quantity - discount),
+              stepOrder: item.stepOrder,
+            };
+          }),
         },
       },
       include: { ...includeRelations, doctor: { select: { id: true, name: true, role: true } } },
@@ -137,13 +181,117 @@ router.post(
 );
 
 router.patch(
+  '/:id',
+  roleGuard('ADMIN', 'SALES', 'DENTIST'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const data = treatmentPlanUpdateSchema.parse(req.body);
+    const existing = await prisma.treatmentPlan.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, patientId: true, status: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Tedavi planı bulunamadı' });
+    }
+    if (existing.status !== 'DRAFT') {
+      return res.status(400).json({ success: false, message: 'Sadece taslak planlar düzenlenebilir' });
+    }
+
+    const resolved =
+      data.channel !== undefined || data.campaignId !== undefined
+        ? await resolveChannel(existing.patientId, data.channel, data.campaignId)
+        : null;
+
+    const plan = await prisma.$transaction(async (tx) => {
+      if (data.items) {
+        await tx.treatmentItem.deleteMany({ where: { planId: existing.id } });
+      }
+      return tx.treatmentPlan.update({
+        where: { id: existing.id },
+        data: {
+          ...(data.doctorId !== undefined ? { doctorId: data.doctorId || null } : {}),
+          ...(data.totalPrice !== undefined ? { totalPrice: parseFloat(data.totalPrice) } : {}),
+          ...(data.discount !== undefined ? { discount: parseFloat(data.discount) } : {}),
+          ...(data.subtotal !== undefined
+            ? { subtotal: data.subtotal ? parseFloat(data.subtotal) : null }
+            : {}),
+          ...(data.vatAmount !== undefined ? { vatAmount: parseFloat(data.vatAmount) } : {}),
+          ...(data.grandTotal !== undefined
+            ? { grandTotal: data.grandTotal ? parseFloat(data.grandTotal) : null }
+            : {}),
+          ...(data.currency !== undefined ? { currency: data.currency } : {}),
+          ...(data.notes !== undefined ? { notes: data.notes } : {}),
+          ...(data.tariffId !== undefined ? { tariffId: data.tariffId || null } : {}),
+          ...(data.paymentPlan ? { paymentPlan: data.paymentPlan } : {}),
+          ...(resolved ? { channel: resolved.channel, campaignId: resolved.campaignId } : {}),
+          ...(data.items
+            ? {
+                items: {
+                  create: data.items.map((item) => {
+                    const price = parseFloat(item.price);
+                    const discount = item.discount ?? 0;
+                    return {
+                      toothNo: item.toothNo,
+                      serviceId: item.serviceId || undefined,
+                      tariffItemId: item.tariffItemId || undefined,
+                      code: item.code,
+                      treatment: item.treatment,
+                      price,
+                      quantity: item.quantity,
+                      vatRate: item.vatRate ?? 0,
+                      discount,
+                      total: item.total ?? Math.max(0, price * item.quantity - discount),
+                      stepOrder: item.stepOrder,
+                    };
+                  }),
+                },
+              }
+            : {}),
+        },
+        include: { ...includeRelations, doctor: { select: { id: true, name: true, role: true } } },
+      });
+    });
+    res.json({ success: true, data: plan });
+  })
+);
+
+router.delete(
+  '/:id',
+  roleGuard('ADMIN', 'SALES', 'DENTIST'),
+  asyncHandler(async (req: Request, res: Response) => {
+    const existing = await prisma.treatmentPlan.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, status: true, _count: { select: { invoices: true } } },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Tedavi planı bulunamadı' });
+    }
+    if (existing.status !== 'DRAFT') {
+      return res.status(400).json({ success: false, message: 'Sadece taslak planlar silinebilir' });
+    }
+    if (existing._count.invoices > 0) {
+      return res.status(400).json({ success: false, message: 'Faturası olan plan silinemez' });
+    }
+    await prisma.treatmentPlan.delete({ where: { id: existing.id } });
+    res.json({ success: true, data: { id: existing.id } });
+  })
+);
+
+router.patch(
   '/:id/approve',
   roleGuard('ADMIN', 'DENTIST', 'SALES'),
-  asyncHandler(async (req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const plan = await prisma.treatmentPlan.update({
       where: { id: req.params.id },
       data: { status: 'APPROVED', approvedAt: new Date() },
       include: includeRelations,
+    });
+    await changePatientLeadStatuses({
+      patientId: plan.patientId,
+      status: 'TREATMENT_APPROVED',
+      changedById: req.user!.id,
+      note: 'Tedavi planÄ± onaylandÄ±',
+      planId: plan.id,
+      value: Math.max(0, Number(plan.totalPrice) - Number(plan.discount)),
     });
     res.json({ success: true, data: plan });
   })
@@ -152,7 +300,7 @@ router.patch(
 router.patch(
   '/:id/status',
   roleGuard('ADMIN', 'DENTIST', 'SALES'),
-  asyncHandler(async (req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const { status } = z.object({ status: statusEnum }).parse(req.body);
     const plan = await prisma.treatmentPlan.update({
       where: { id: req.params.id },
@@ -162,8 +310,19 @@ router.patch(
       },
       include: includeRelations,
     });
+    if (status === 'APPROVED') {
+      await changePatientLeadStatuses({
+        patientId: plan.patientId,
+        status: 'TREATMENT_APPROVED',
+        changedById: req.user!.id,
+        note: 'Tedavi planÄ± onaylandÄ±',
+        planId: plan.id,
+        value: Math.max(0, Number(plan.totalPrice) - Number(plan.discount)),
+      });
+    }
     res.json({ success: true, data: plan });
   })
 );
 
 export default router;
+

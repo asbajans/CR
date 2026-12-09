@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useAppStore } from '../../store/appStore';
@@ -13,17 +14,38 @@ import {
   statusTone,
 } from '../../lib/format';
 
-type ItemForm = { toothNo: string; serviceId: string; treatment: string; price: string; quantity: number };
+type ItemForm = {
+  toothNo: string;
+  serviceId: string;
+  tariffItemId: string;
+  code: string;
+  treatment: string;
+  price: string;
+  quantity: number;
+  vatRate: string;
+};
 
-const newItem = (): ItemForm => ({ toothNo: '', serviceId: '', treatment: '', price: '', quantity: 1 });
+const newItem = (): ItemForm => ({
+  toothNo: '',
+  serviceId: '',
+  tariffItemId: '',
+  code: '',
+  treatment: '',
+  price: '',
+  quantity: 1,
+  vatRate: '',
+});
 
 export const TreatmentPage: React.FC = () => {
   const { user } = useAppStore();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<any | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [patientId, setPatientId] = useState('');
   const [doctorId, setDoctorId] = useState('');
+  const [tariffId, setTariffId] = useState('');
   const [items, setItems] = useState<ItemForm[]>([newItem()]);
   const [discount, setDiscount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
@@ -37,8 +59,8 @@ export const TreatmentPage: React.FC = () => {
   });
 
   const { data: services = [] } = useQuery({
-    queryKey: ['services'],
-    queryFn: async () => (await api.get('/settings/services')).data.data as any[],
+    queryKey: ['catalog-services'],
+    queryFn: async () => (await api.get('/catalog/services')).data.data as any[],
   });
 
   const serviceOptions = [
@@ -46,12 +68,15 @@ export const TreatmentPage: React.FC = () => {
     ...(services || []).map((s: any) => ({ value: s.id, label: `${s.category} - ${s.name} (${String(s.price)})` })),
   ];
 
-  const { data: allUsers = [] } = useQuery({
-    queryKey: ['users'],
-    queryFn: async () => (await api.get('/users')).data.data as any[],
+  const { data: doctors = [] } = useQuery({
+    queryKey: ['catalog-dentists'],
+    queryFn: async () => (await api.get('/catalog/dentists')).data.data as any[],
   });
 
-  const doctors = (allUsers || []).filter((u: any) => u.role === 'DENTIST');
+  const { data: tariffs = [] } = useQuery({
+    queryKey: ['catalog-tariffs'],
+    queryFn: async () => (await api.get('/catalog/tariffs')).data.data as any[],
+  });
 
   const { data: detail } = useQuery({
     queryKey: ['treatment-plan', detailId],
@@ -71,32 +96,123 @@ export const TreatmentPage: React.FC = () => {
     queryClient.invalidateQueries({ queryKey: ['patient'] });
   };
 
+  const resetForm = () => {
+    setPatientId('');
+    setDoctorId('');
+    setTariffId('');
+    setItems([newItem()]);
+    setDiscount('');
+    setPaymentNote('');
+    setEditingPlan(null);
+  };
+
+  const closeForm = () => {
+    setCreateOpen(false);
+    resetForm();
+  };
+
+  const openCreate = () => {
+    resetForm();
+    setCreateOpen(true);
+  };
+
+  useEffect(() => {
+    const patientIdParam = searchParams.get('patientId');
+    if (!patientIdParam) return;
+    resetForm();
+    setPatientId(patientIdParam);
+    setCreateOpen(true);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const openEdit = (plan: any) => {
+    setEditingPlan(plan);
+    setPatientId(plan.patientId);
+    setDoctorId(plan.doctorId || '');
+    setTariffId(plan.tariffId || '');
+    setDiscount(plan.discount !== null && plan.discount !== undefined ? String(plan.discount) : '');
+    setPaymentNote(plan.paymentPlan?.note || '');
+    setItems(
+      (plan.items || []).map((item: any) => ({
+        toothNo: item.toothNo || '',
+        serviceId: item.serviceId || '',
+        tariffItemId: item.tariffItemId || '',
+        code: item.code || '',
+        treatment: item.treatment || '',
+        price: String(item.price ?? ''),
+        quantity: item.quantity || 1,
+        vatRate: item.vatRate !== null && item.vatRate !== undefined ? String(item.vatRate) : '',
+      }))
+    );
+    setCreateOpen(true);
+  };
+
   const createMutation = useMutation({
     mutationFn: async () => {
       await api.post('/treatment', {
         patientId,
         doctorId: doctorId || undefined,
+        tariffId: tariffId || undefined,
         totalPrice: String(total),
         discount: String(Number(discount) || 0),
         paymentPlan: paymentNote ? { note: paymentNote } : undefined,
         items: items.map((item, index) => ({
           toothNo: item.toothNo || undefined,
           serviceId: item.serviceId || undefined,
+          tariffItemId: item.tariffItemId || undefined,
+          code: item.code || undefined,
           treatment: item.treatment,
           price: item.price,
           quantity: item.quantity,
+          vatRate: item.vatRate !== '' ? Number(item.vatRate) : undefined,
           stepOrder: index + 1,
         })),
       });
     },
     onSuccess: () => {
       invalidate();
-      setCreateOpen(false);
-      setPatientId('');
-      setDoctorId('');
-      setItems([newItem()]);
-      setDiscount('');
-      setPaymentNote('');
+      closeForm();
+    },
+    onError: (err) => alert(apiError(err)),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingPlan) return;
+      await api.patch(`/treatment/${editingPlan.id}`, {
+        doctorId: doctorId || undefined,
+        tariffId: tariffId || undefined,
+        totalPrice: String(total),
+        discount: String(Number(discount) || 0),
+        paymentPlan: paymentNote ? { note: paymentNote } : undefined,
+        items: items.map((item, index) => ({
+          toothNo: item.toothNo || undefined,
+          serviceId: item.serviceId || undefined,
+          tariffItemId: item.tariffItemId || undefined,
+          code: item.code || undefined,
+          treatment: item.treatment,
+          price: item.price,
+          quantity: item.quantity,
+          vatRate: item.vatRate !== '' ? Number(item.vatRate) : undefined,
+          stepOrder: index + 1,
+        })),
+      });
+    },
+    onSuccess: () => {
+      invalidate();
+      closeForm();
+    },
+    onError: (err) => alert(apiError(err)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/treatment/${id}`);
+    },
+    onSuccess: (_data, id) => {
+      invalidate();
+      if (detailId === id) setDetailId(null);
+      if (editingPlan?.id === id) closeForm();
     },
     onError: (err) => alert(apiError(err)),
   });
@@ -124,7 +240,7 @@ export const TreatmentPage: React.FC = () => {
       <PageHeader
         title="Tedavi Planları"
         subtitle="Tedavi kalemleri, fiyatlar, onay ve uygulama durumu"
-        action={canManage ? <Button onClick={() => setCreateOpen(true)}>+ Yeni Tedavi Planı</Button> : undefined}
+        action={canManage ? <Button onClick={openCreate}>+ Yeni Tedavi Planı</Button> : undefined}
       />
 
       <Card>
@@ -158,9 +274,26 @@ export const TreatmentPage: React.FC = () => {
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-2">
                     {canManage && plan.status === 'DRAFT' && (
-                      <Button size="sm" variant="success" onClick={() => approveMutation.mutate(plan.id)}>
-                        Onayla
-                      </Button>
+                      <>
+                        <Button size="sm" variant="success" onClick={() => approveMutation.mutate(plan.id)}>
+                          Onayla
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(plan)}>
+                          Düzenle
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            if (confirm('Bu taslak planı silmek istediğinize emin misiniz?')) {
+                              deleteMutation.mutate(plan.id);
+                            }
+                          }}
+                          disabled={deleteMutation.isPending}
+                        >
+                          Sil
+                        </Button>
+                      </>
                     )}
                     {canManage && (
                       <Select
@@ -188,33 +321,66 @@ export const TreatmentPage: React.FC = () => {
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Yeni Tedavi Planı"
+        onClose={closeForm}
+        title={editingPlan ? 'Tedavi Planını Düzenle' : 'Yeni Tedavi Planı'}
         wide
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+            <Button variant="secondary" onClick={closeForm}>
               Vazgeç
             </Button>
             <Button
-              onClick={() => createMutation.mutate()}
-              disabled={!patientId || !doctorId || validItems.length === 0 || createMutation.isPending}
+              onClick={() => (editingPlan ? updateMutation.mutate() : createMutation.mutate())}
+              disabled={
+                !patientId ||
+                !doctorId ||
+                validItems.length === 0 ||
+                createMutation.isPending ||
+                updateMutation.isPending
+              }
             >
-              {createMutation.isPending ? 'Kaydediliyor...' : 'Planı Kaydet'}
+              {editingPlan
+                ? updateMutation.isPending
+                  ? 'Güncelleniyor...'
+                  : 'Değişiklikleri Kaydet'
+                : createMutation.isPending
+                  ? 'Kaydediliyor...'
+                  : 'Planı Kaydet'}
             </Button>
           </>
         }
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Field label="Hasta *" hint="Ad, telefon veya TC ile arayın. Kayıtlı değilse aynı ekrandan yeni hasta oluşturabilirsiniz.">
-            <PatientPicker value={patientId} onChange={setPatientId} />
-          </Field>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {editingPlan ? (
+            <Field label="Hasta">
+              <Input
+                readOnly
+                value={`${editingPlan.patient?.name || ''} ${editingPlan.patient?.surname || ''}${
+                  editingPlan.patient?.hastaNo ? ` · ${editingPlan.patient.hastaNo}` : ''
+                }`}
+              />
+            </Field>
+          ) : (
+            <Field label="Hasta *" hint="Ad, telefon veya TC ile arayın. Kayıtlı değilse aynı ekrandan yeni hasta oluşturabilirsiniz.">
+              <PatientPicker value={patientId} onChange={setPatientId} />
+            </Field>
+          )}
           <Field label="Doktor *">
             <Select value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
               <option value="">Doktor seçin</option>
               {doctors.map((d: any) => (
                 <option key={d.id} value={d.id}>
-                  {d.name} ({d.role})
+                  {d.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Tarife" hint="TDB tarifesinden aktarılan hizmetler bu tarifeye bağlanır.">
+            <Select value={tariffId} onChange={(e) => setTariffId(e.target.value)}>
+              <option value="">Tarife seçin</option>
+              {tariffs.map((t: any) => (
+                <option key={t.id} value={t.id}>
+                  {t.year} · {t.name}
                 </option>
               ))}
             </Select>
@@ -236,7 +402,7 @@ export const TreatmentPage: React.FC = () => {
                   }}
                 />
               </div>
-              <div className="col-span-3">
+              <div className="col-span-4">
                 <SearchSelect
                   value={item.serviceId}
                   onChange={(serviceId) => {
@@ -245,6 +411,9 @@ export const TreatmentPage: React.FC = () => {
                     next[index] = {
                       ...item,
                       serviceId,
+                      tariffItemId: service?.tariffItemId || '',
+                      code: service?.code || '',
+                      vatRate: service?.vatRate !== undefined ? String(service.vatRate) : item.vatRate,
                       treatment: service ? `${service.category} - ${service.name}` : item.treatment,
                       price: service ? String(service.price) : item.price,
                     };
@@ -266,7 +435,7 @@ export const TreatmentPage: React.FC = () => {
                   }}
                 />
               </div>
-              <div className="col-span-2">
+              <div className="col-span-1">
                 <Input
                   type="number"
                   min={1}
@@ -275,6 +444,20 @@ export const TreatmentPage: React.FC = () => {
                   onChange={(e) => {
                     const next = [...items];
                     next[index] = { ...item, quantity: Math.max(1, Number(e.target.value) || 1) };
+                    setItems(next);
+                  }}
+                />
+              </div>
+              <div className="col-span-2">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  placeholder="KDV %"
+                  value={item.vatRate}
+                  onChange={(e) => {
+                    const next = [...items];
+                    next[index] = { ...item, vatRate: e.target.value };
                     setItems(next);
                   }}
                 />
@@ -322,6 +505,32 @@ export const TreatmentPage: React.FC = () => {
               {Number(detail.discount) > 0 && (
                 <span className="text-xs text-slate-400">indirim {money(detail.discount)}</span>
               )}
+              {canManage && detail.status === 'DRAFT' && (
+                <div className="ml-auto flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setDetailId(null);
+                      openEdit(detail);
+                    }}
+                  >
+                    Düzenle
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      if (confirm('Bu taslak planı silmek istediğinize emin misiniz?')) {
+                        deleteMutation.mutate(detail.id);
+                      }
+                    }}
+                    disabled={deleteMutation.isPending}
+                  >
+                    Sil
+                  </Button>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-4 text-sm text-slate-500">
               <span>Kanal: <strong className="text-slate-700">{detail.channel || 'Bilinmiyor'}</strong></span>
@@ -368,3 +577,6 @@ export const TreatmentPage: React.FC = () => {
     </div>
   );
 };
+
+
+

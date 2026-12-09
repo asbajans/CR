@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useAppStore } from '../../store/appStore';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { ROUTES } from '../../lib/constants';
+import { useMessagingEnabled } from '../../lib/messaging';
 
 type NavItem = { label: string; path: string; icon: string };
 
@@ -16,6 +17,8 @@ const common: Record<string, NavItem[]> = {
     { label: 'Faturalar', path: ROUTES.INVOICES, icon: '💳' },
     { label: 'Tahsilat / Kasa', path: ROUTES.COLLECTIONS, icon: '💰' },
     { label: 'Raporlar', path: ROUTES.REPORTS, icon: '📈' },
+    { label: 'Entegrasyon & Kampanya', path: ROUTES.INTEGRATIONS, icon: '🎯' },
+    { label: 'Eğitici', path: ROUTES.TUTORIAL, icon: '🎓' },
     { label: 'Ayarlar', path: ROUTES.SETTINGS, icon: '⚙️' },
   ],
   CALL_CENTER: [
@@ -24,6 +27,7 @@ const common: Record<string, NavItem[]> = {
     { label: 'Randevular', path: ROUTES.APPOINTMENTS, icon: '📅' },
     { label: 'Gelişler', path: ROUTES.VISITS, icon: '🪪' },
     { label: 'Leadler', path: ROUTES.LEADS, icon: '📞' },
+    { label: 'Eğitici', path: ROUTES.TUTORIAL, icon: '🎓' },
   ],
   SALES: [
     { label: 'Genel Bakış', path: ROUTES.DASHBOARD, icon: '📊' },
@@ -32,6 +36,7 @@ const common: Record<string, NavItem[]> = {
     { label: 'Gelişler', path: ROUTES.VISITS, icon: '🪪' },
     { label: 'Leadler', path: ROUTES.LEADS, icon: '📞' },
     { label: 'Tedavi Planları', path: ROUTES.TREATMENT, icon: '📋' },
+    { label: 'Eğitici', path: ROUTES.TUTORIAL, icon: '🎓' },
   ],
   DENTIST: [
     { label: 'Genel Bakış', path: ROUTES.DASHBOARD, icon: '📊' },
@@ -39,6 +44,7 @@ const common: Record<string, NavItem[]> = {
     { label: 'Randevular', path: ROUTES.APPOINTMENTS, icon: '📅' },
     { label: 'Gelişler', path: ROUTES.VISITS, icon: '🪪' },
     { label: 'Tedavi Planları', path: ROUTES.TREATMENT, icon: '📋' },
+    { label: 'Eğitici', path: ROUTES.TUTORIAL, icon: '🎓' },
   ],
   BANKO: [
     { label: 'Genel Bakış', path: ROUTES.DASHBOARD, icon: '📊' },
@@ -47,19 +53,28 @@ const common: Record<string, NavItem[]> = {
     { label: 'Gelişler', path: ROUTES.VISITS, icon: '🪪' },
     { label: 'Faturalar', path: ROUTES.INVOICES, icon: '💳' },
     { label: 'Tahsilat / Kasa', path: ROUTES.COLLECTIONS, icon: '💰' },
+    { label: 'Eğitici', path: ROUTES.TUTORIAL, icon: '🎓' },
   ],
 };
 
 export const Sidebar: React.FC<{ user: any; open?: boolean; onClose?: () => void }> = ({ user, open, onClose }) => {
   const { logout } = useAppStore();
   const navigate = useNavigate();
+  const messagingEnabled = useMessagingEnabled();
 
-  const routes = common[user.role] || common.ADMIN;
+  const routes = useMemo(() => {
+    const base = common[user.role] || common.ADMIN;
+    if (!messagingEnabled) return base;
+    const messagingItem: NavItem = { label: 'Mesajlar', path: ROUTES.MESSAGING, icon: '💬' };
+    const leadIndex = base.findIndex((item) => item.path === ROUTES.LEADS);
+    if (leadIndex === -1) return [...base, messagingItem];
+    return [...base.slice(0, leadIndex + 1), messagingItem, ...base.slice(leadIndex + 1)];
+  }, [user.role, messagingEnabled]);
 
   const content = (
     <>
       <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-center">
-        <img src="/crdent-logo.jpg" alt="CRDent" className="h-14 w-auto mix-blend-multiply" />
+        <img src="/okliva-logo.svg" alt="Okliva Diş Kliniği" className="h-12 w-auto" />
       </div>
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
         {routes.map((r) => (
@@ -117,3 +132,4 @@ export const Sidebar: React.FC<{ user: any; open?: boolean; onClose?: () => void
 };
 
 export default Sidebar;
+

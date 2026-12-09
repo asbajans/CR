@@ -1,3 +1,12 @@
+export const APP_NAME = 'Okliva';
+export const CLINIC_NAME = 'Okliva Diş Kliniği';
+export const STORAGE_KEYS = {
+  token: 'okliva_token',
+  user: 'okliva_user',
+  tutorialDismissed: 'okliva_tutorial_dismissed',
+  seenLeadReminders: 'okliva_seen_lead_reminders',
+} as const;
+
 export const ROUTES = {
   LOGIN: '/login',
   DASHBOARD: '/',
@@ -7,8 +16,10 @@ export const ROUTES = {
   BANKO: '/banko',
   ADMIN: '/admin',
   PATIENTS: '/patients',
+  CLINICAL: '/clinical',
   APPOINTMENTS: '/appointments',
   LEADS: '/leads',
+  MESSAGING: '/messages',
   TREATMENT: '/treatment',
   INVOICES: '/invoices',
   COLLECTIONS: '/collections',
@@ -16,6 +27,11 @@ export const ROUTES = {
   VISITS: '/visits',
   REPORTS: '/reports',
   SETTINGS: '/settings',
+  INTEGRATIONS: '/integrations',
+  TUTORIAL: '/tutorial',
+  PRIVACY_POLICY: '/privacy-policy',
+  TERMS_OF_SERVICE: '/terms-of-service',
+  USER_DATA_DELETION: '/user-data-deletion',
 } as const;
 
 export const ROLE_HOME: Record<string, string> = {

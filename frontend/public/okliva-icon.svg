@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Okliva">
+  <defs>
+    <linearGradient id="oklivaIconBg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0b1e3a"/>
+      <stop offset="1" stop-color="#0c4a6e"/>
+    </linearGradient>
+    <linearGradient id="oklivaIconTooth" x1="22" y1="16" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e0f2fe"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="17" fill="url(#oklivaIconBg)"/>
+  <g stroke="#38bdf8" stroke-width="1" opacity="0.75">
+    <line x1="13" y1="26" x2="22" y2="26"/>
+    <line x1="13" y1="34" x2="21" y2="34"/>
+    <line x1="14" y1="42" x2="23" y2="42"/>
+  </g>
+  <g fill="#22d3ee">
+    <circle cx="13" cy="26" r="1.5"/>
+    <circle cx="13" cy="34" r="1.5"/>
+    <circle cx="14" cy="42" r="1.5"/>
+    <circle cx="23" cy="22" r="1.2"/>
+    <circle cx="24" cy="46" r="1.2"/>
+  </g>
+  <path d="M34 15.5c-4.8-3.4-11.8-3.2-16 1.1-3.9 3.9-3.6 9.8-1.4 15.5 1.4 3.6 2.4 8.7 4.2 11.8 1.3 2.3 3.5 2.1 4.2-.7.7-2.8 2.2-6.1 5.1-6.1s4.4 3.3 5.1 6.1c.7 2.7 2.9 3 4.2.7 1.8-3.1 2.8-8.2 4.2-11.8 2.2-5.7 2.5-11.6-1.4-15.5-4.2-4.3-11.2-4.5-16-1.1z" fill="url(#oklivaIconTooth)"/>
+  <path d="M20 25c2.9-2.5 7.2-2.7 10.2-1.4" fill="none" stroke="#bae6fd" stroke-width="2.3" stroke-linecap="round"/>
+</svg>

@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { asyncHandler } from '../middleware/asyncHandler';
-import { authMiddleware, roleGuard } from '../middleware/auth';
+import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { nextProtokolNo } from '../lib/serial';
+import { changeLeadStatus } from '../lib/tracking';
 import { z } from 'zod';
 
 const router = Router();
@@ -50,19 +51,23 @@ async function resolveChannel(params: {
       };
     }
   }
-  if (params.channel) return { channel: params.channel, campaignId: params.campaignId ?? null };
+  let lead: { source: string; campaignId: string | null } | null = null;
   if (params.leadId) {
-    const lead = await prisma.lead.findUnique({ where: { id: params.leadId } });
-    if (lead) return { channel: lead.source, campaignId: params.campaignId ?? lead.campaignId };
-  }
-  if (params.patientId) {
-    const lead = await prisma.lead.findFirst({
+    lead = await prisma.lead.findUnique({
+      where: { id: params.leadId },
+      select: { source: true, campaignId: true },
+    });
+  } else if (params.patientId) {
+    lead = await prisma.lead.findFirst({
       where: { patientId: params.patientId },
       orderBy: { createdAt: 'asc' },
+      select: { source: true, campaignId: true },
     });
-    if (lead) return { channel: lead.source, campaignId: params.campaignId ?? lead.campaignId };
   }
-  return { channel: 'Bilinmiyor', campaignId: params.campaignId ?? null };
+  return {
+    channel: params.channel || lead?.source || 'Bilinmiyor',
+    campaignId: params.campaignId ?? lead?.campaignId ?? null,
+  };
 }
 
 router.use(authMiddleware);
@@ -99,7 +104,7 @@ router.get(
 router.post(
   '/',
   roleGuard('ADMIN', 'CALL_CENTER', 'SALES', 'BANKO', 'DENTIST'),
-  asyncHandler(async (req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = visitSchema.parse(req.body);
 
     let patientId = data.patientId || null;
@@ -146,11 +151,27 @@ router.post(
       include: includeRelations,
     });
 
-    if (leadId) {
-      const lead = await prisma.lead.findUnique({ where: { id: leadId } });
-      if (lead && ['NEW', 'CONTACTED', 'APPOINTMENT_BOOKED'].includes(lead.status)) {
-        await prisma.lead.update({ where: { id: lead.id }, data: { status: 'CLINIC_VISIT' } });
-      }
+    const pendingLeads = leadId
+      ? await prisma.lead.findMany({
+          where: { id: leadId, status: { in: ['NEW', 'CONTACTED', 'APPOINTMENT_BOOKED'] } },
+          select: { id: true },
+        })
+      : patientId
+        ? await prisma.lead.findMany({
+            where: { patientId, status: { in: ['NEW', 'CONTACTED', 'APPOINTMENT_BOOKED'] } },
+            select: { id: true },
+          })
+        : [];
+
+    for (const lead of pendingLeads) {
+      await changeLeadStatus({
+        leadId: lead.id,
+        status: 'CLINIC_VISIT',
+        changedById: req.user!.id,
+        note: `Klinik gelişi oluşturuldu (${visit.protokolNo})`,
+        appointmentId: visit.appointmentId,
+        payload: { protokolNo: visit.protokolNo },
+      });
     }
 
     res.status(201).json({ success: true, data: visit });

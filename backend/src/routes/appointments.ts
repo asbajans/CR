@@ -3,12 +3,14 @@ import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { nextRandevuNo } from '../lib/serial';
+import { changeLeadStatus } from '../lib/tracking';
 import { z } from 'zod';
 
 const router = Router();
 
 const statusEnum = z.enum(['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW']);
 const typeEnum = z.enum(['MEETING', 'EXAMINATION', 'TREATMENT']);
+const salesStatusEnum = z.enum(['SOLD', 'NEGATIVE', 'CALLBACK']);
 
 const appointmentSchema = z
   .object({
@@ -18,14 +20,20 @@ const appointmentSchema = z
     userId: z.string().uuid().optional().nullable(),
     type: typeEnum,
     status: statusEnum.optional(),
+    salesStatus: salesStatusEnum.optional().nullable(),
     channel: z.string().optional(),
     campaignId: z.string().uuid().optional().nullable(),
     appointmentDate: z.string().datetime(),
     endDate: z.string().datetime().optional().nullable(),
+    unitNo: z.coerce.number().int().min(1).optional().nullable(),
+    duration: z.coerce.number().int().min(1).optional().nullable(),
+    title: z.string().optional(),
+    phone: z.string().optional(),
+    procedureType: z.string().optional(),
     notes: z.string().optional(),
   })
   .refine((data) => !!data.patientId || !!data.leadId, {
-    message: 'Hasta veya lead seçilmelidir',
+    message: 'Hasta veya lead seÃ§ilmelidir',
   });
 
 const appointmentUpdateSchema = z.object({
@@ -34,10 +42,16 @@ const appointmentUpdateSchema = z.object({
   userId: z.string().uuid().nullable().optional(),
   type: typeEnum.optional(),
   status: statusEnum.optional(),
+  salesStatus: salesStatusEnum.optional().nullable(),
   channel: z.string().optional(),
   campaignId: z.string().uuid().nullable().optional(),
   appointmentDate: z.string().datetime().optional(),
   endDate: z.string().datetime().optional().nullable(),
+  unitNo: z.coerce.number().int().min(1).optional().nullable(),
+  duration: z.coerce.number().int().min(1).optional().nullable(),
+  title: z.string().optional(),
+  phone: z.string().optional(),
+  procedureType: z.string().optional(),
   notes: z.string().optional(),
 });
 
@@ -59,40 +73,34 @@ async function resolveChannel(params: {
   channel?: string;
   campaignId?: string | null;
 }) {
-  if (params.channel && params.channel !== '') {
-    return { channel: params.channel, campaignId: params.campaignId ?? null };
-  }
+  let lead: { source: string; campaignId: string | null } | null = null;
   if (params.leadId) {
-    const lead = await prisma.lead.findUnique({
+    lead = await prisma.lead.findUnique({
       where: { id: params.leadId },
       select: { source: true, campaignId: true },
     });
-    if (lead) {
-      return { channel: lead.source, campaignId: params.campaignId ?? lead.campaignId };
-    }
-  }
-  if (params.patientId) {
-    const lead = await prisma.lead.findFirst({
+  } else if (params.patientId) {
+    lead = await prisma.lead.findFirst({
       where: { patientId: params.patientId },
       orderBy: { createdAt: 'asc' },
       select: { source: true, campaignId: true },
     });
-    if (lead) {
-      return { channel: lead.source, campaignId: params.campaignId ?? lead.campaignId };
-    }
   }
-  return { channel: params.channel || 'Bilinmiyor', campaignId: params.campaignId ?? null };
+  return {
+    channel: params.channel || lead?.source || 'Bilinmiyor',
+    campaignId: params.campaignId ?? lead?.campaignId ?? null,
+  };
 }
 
 async function validateStaff(type: string, userId?: string | null) {
   if (!userId) return null;
   const staff = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
-  if (!staff) return 'Personel bulunamadı';
+  if (!staff) return 'Personel bulunamadÄ±';
   const required = type === 'MEETING' ? 'SALES' : 'DENTIST';
   if (staff.role !== required) {
     return type === 'MEETING'
-      ? 'Görüşme randevuları satış personeli tarafından yapılmalıdır'
-      : 'Muayene ve tedavi randevuları doktor tarafından yapılmalıdır';
+      ? 'GÃ¶rÃ¼ÅŸme randevularÄ± satÄ±ÅŸ personeli tarafÄ±ndan yapÄ±lmalÄ±dÄ±r'
+      : 'Muayene ve tedavi randevularÄ± doktor tarafÄ±ndan yapÄ±lmalÄ±dÄ±r';
   }
   return null;
 }
@@ -155,7 +163,7 @@ router.get(
       include: includeRelations,
     });
     if (!appointment) {
-      return res.status(404).json({ success: false, message: 'Randevu bulunamadı' });
+      return res.status(404).json({ success: false, message: 'Randevu bulunamadÄ±' });
     }
     res.json({ success: true, data: appointment });
   })
@@ -189,20 +197,41 @@ router.post(
         createdById: req.user!.id,
         type: data.type,
         status: data.status ?? 'PENDING',
+        salesStatus: data.salesStatus ?? null,
         channel: resolved.channel,
         campaignId: resolved.campaignId,
         appointmentDate: new Date(data.appointmentDate),
         endDate: data.endDate ? new Date(data.endDate) : null,
+        unitNo: data.unitNo ?? null,
+        duration: data.duration ?? null,
+        title: data.title || null,
+        phone: data.phone || null,
+        procedureType: data.procedureType || null,
         notes: data.notes,
       },
       include: includeRelations,
     });
 
-    if (data.leadId) {
-      const lead = await prisma.lead.findUnique({ where: { id: data.leadId } });
-      if (lead && (lead.status === 'NEW' || lead.status === 'CONTACTED')) {
-        await prisma.lead.update({ where: { id: lead.id }, data: { status: 'APPOINTMENT_BOOKED' } });
-      }
+    const pendingLeads = data.leadId
+      ? await prisma.lead.findMany({
+          where: { id: data.leadId, status: { in: ['NEW', 'CONTACTED'] } },
+          select: { id: true },
+        })
+      : data.patientId
+        ? await prisma.lead.findMany({
+            where: { patientId: data.patientId, status: { in: ['NEW', 'CONTACTED'] } },
+            select: { id: true },
+          })
+        : [];
+
+    for (const lead of pendingLeads) {
+      await changeLeadStatus({
+        leadId: lead.id,
+        status: 'APPOINTMENT_BOOKED',
+        changedById: req.user!.id,
+        appointmentId: appointment.id,
+        note: 'Randevu oluÅŸturuldu',
+      });
     }
 
     res.status(201).json({ success: true, data: appointment });
@@ -218,7 +247,7 @@ router.patch(
     if (data.userId !== undefined || data.type !== undefined) {
       const current = await prisma.appointment.findUnique({ where: { id: req.params.id } });
       if (!current) {
-        return res.status(404).json({ success: false, message: 'Randevu bulunamadı' });
+        return res.status(404).json({ success: false, message: 'Randevu bulunamadÄ±' });
       }
       const effectiveType = data.type ?? current.type;
       const effectiveUser = data.userId !== undefined ? data.userId : current.userId;
@@ -258,3 +287,4 @@ router.patch(
 );
 
 export default router;
+

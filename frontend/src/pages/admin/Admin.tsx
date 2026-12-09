@@ -32,7 +32,10 @@ export const Admin: React.FC = () => {
       )}
 
       <div className="flex flex-wrap gap-2">
-        <Link to="/reports" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700">
+        <Link to="/integrations" className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700">
+          Entegrasyon & Kampanya
+        </Link>
+        <Link to="/reports" className="px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium hover:border-blue-400">
           Kanal / Personel Raporları
         </Link>
         <Link to="/appointments" className="px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium hover:border-blue-400">

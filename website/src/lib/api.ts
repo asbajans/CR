@@ -1,0 +1,131 @@
+import axios from 'axios';
+import type {
+  AdminUser,
+  AiGenerateInput,
+  AiGenerateResult,
+  ApiListResponse,
+  ApiResponse,
+  BlogPost,
+  BlogPostSummary,
+  Reference,
+} from '../types';
+
+const TOKEN_KEY = 'okliva_website_token';
+
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null) {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export const api = axios.create({ baseURL: '/api' });
+
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export function apiErrorMessage(error: unknown) {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as { message?: string } | undefined;
+    return data?.message || error.message;
+  }
+  return error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu';
+}
+
+export const authApi = {
+  login: async (email: string, password: string) => {
+    const response = await api.post<ApiResponse<{ user: AdminUser; token: string }>>('/auth/login', {
+      email,
+      password,
+    });
+    return response.data.data;
+  },
+  me: async () => {
+    const response = await api.get<ApiResponse<AdminUser>>('/auth/me');
+    return response.data.data;
+  },
+};
+
+export const publicApi = {
+  blog: async (params: { page?: number; pageSize?: number; q?: string; tag?: string } = {}) => {
+    const response = await api.get<ApiListResponse<BlogPostSummary>>('/public/blog', { params });
+    return response.data;
+  },
+  blogPost: async (slug: string) => {
+    const response = await api.get<ApiResponse<BlogPost>>(`/public/blog/${encodeURIComponent(slug)}`);
+    return response.data.data;
+  },
+  references: async () => {
+    const response = await api.get<ApiListResponse<Reference>>('/public/references');
+    return response.data.data;
+  },
+};
+
+export type BlogPayload = {
+  title?: string;
+  slug?: string;
+  excerpt?: string | null;
+  content?: string;
+  coverImageUrl?: string | null;
+  status?: 'DRAFT' | 'PUBLISHED';
+  authorName?: string | null;
+  tags?: string[] | string;
+  metaTitle?: string | null;
+  metaDescription?: string | null;
+  aiGenerated?: boolean;
+};
+
+export const contentApi = {
+  blogList: async (params: { page?: number; pageSize?: number; q?: string; status?: string } = {}) => {
+    const response = await api.get<ApiListResponse<BlogPost>>('/content/blog', { params });
+    return response.data;
+  },
+  blogGet: async (id: string) => {
+    const response = await api.get<ApiResponse<BlogPost>>(`/content/blog/${id}`);
+    return response.data.data;
+  },
+  blogCreate: async (payload: BlogPayload & { title: string; content: string }) => {
+    const response = await api.post<ApiResponse<BlogPost>>('/content/blog', payload);
+    return response.data.data;
+  },
+  blogUpdate: async (id: string, payload: BlogPayload) => {
+    const response = await api.put<ApiResponse<BlogPost>>(`/content/blog/${id}`, payload);
+    return response.data.data;
+  },
+  blogDelete: async (id: string) => {
+    await api.delete(`/content/blog/${id}`);
+  },
+  references: async () => {
+    const response = await api.get<ApiListResponse<Reference>>('/content/references');
+    return response.data.data;
+  },
+  referenceCreate: async (payload: Partial<Reference> & { name: string; quote: string }) => {
+    const response = await api.post<ApiResponse<Reference>>('/content/references', payload);
+    return response.data.data;
+  },
+  referenceUpdate: async (id: string, payload: Partial<Reference>) => {
+    const response = await api.put<ApiResponse<Reference>>(`/content/references/${id}`, payload);
+    return response.data.data;
+  },
+  referenceDelete: async (id: string) => {
+    await api.delete(`/content/references/${id}`);
+  },
+  aiStatus: async () => {
+    const response = await api.get<ApiResponse<{ configured: boolean; model: string }>>('/content/ai/status');
+    return response.data.data;
+  },
+  aiGenerate: async (payload: AiGenerateInput) => {
+    const response = await api.post<ApiResponse<AiGenerateResult>>('/content/ai/generate', payload);
+    return response.data.data;
+  },
+};

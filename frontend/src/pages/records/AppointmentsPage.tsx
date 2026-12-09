@@ -1,8 +1,9 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useAppStore } from '../../store/appStore';
 import { PatientPicker } from '../../components/PatientPicker';
+import { LeadPicker } from '../../components/LeadPicker';
 import {
   Badge,
   Button,
@@ -22,15 +23,85 @@ import {
   APPT_STATUS_LABEL,
   APPT_TYPE_LABEL,
   ROLE_LABEL,
+  SALES_STATUS_LABEL,
   SOURCES,
   VISIT_STATUS_LABEL,
   apiError,
   dateTime,
   fromLocalInput,
   isToday,
+  snapToQuarter,
   statusTone,
+  toLocalDate,
   toLocalInput,
+  toLocalTime,
 } from '../../lib/format';
+
+const UNASSIGNED_COLUMN = '__unassigned__';
+
+const QUARTER_TIME_OPTIONS: string[] = [];
+for (let minutes = 0; minutes < 24 * 60; minutes += 15) {
+  const h = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const m = String(minutes % 60).padStart(2, '0');
+  QUARTER_TIME_OPTIONS.push(`${h}:${m}`);
+}
+
+const timeOptionsFor = (value: string) =>
+  value && !QUARTER_TIME_OPTIONS.includes(value)
+    ? [...QUARTER_TIME_OPTIONS, value].sort()
+    : QUARTER_TIME_OPTIONS;
+
+const DateTimeSlotInput: React.FC<{ value: string; onChange: (value: string) => void }> = ({
+  value,
+  onChange,
+}) => {
+  const datePart = value ? value.slice(0, 10) : '';
+  const timePart = value && value.includes('T') ? value.slice(11, 16) : '09:00';
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Input
+        type="date"
+        value={datePart}
+        onChange={(e) => {
+          if (!e.target.value) return;
+          onChange(`${e.target.value}T${timePart}`);
+        }}
+      />
+      <Select
+        value={timePart}
+        onChange={(e) => {
+          if (!datePart) return;
+          onChange(`${datePart}T${e.target.value}`);
+        }}
+      >
+        {timeOptionsFor(timePart).map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+};
+
+const TimeSlotSelect: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
+  minTime?: string;
+}> = ({ value, onChange, allowEmpty, emptyLabel = 'Seçilmedi', minTime }) => (
+  <Select value={value} onChange={(e) => onChange(e.target.value)}>
+    {allowEmpty && <option value="">{emptyLabel}</option>}
+    {timeOptionsFor(value)
+      .filter((t) => !minTime || t > minTime || t === value)
+      .map((t) => (
+        <option key={t} value={t}>
+          {t}
+        </option>
+      ))}
+  </Select>
+);
 
 const emptyForm = {
   target: 'patient' as 'patient' | 'lead',
@@ -40,8 +111,43 @@ const emptyForm = {
   userId: '',
   channel: '',
   campaignId: '',
-  dateTime: toLocalInput(new Date(Date.now() + 3600000)),
+  dateTime: snapToQuarter(toLocalInput(new Date(Date.now() + 3600000))),
   endTime: '',
+  unitNo: '',
+  duration: '',
+  title: '',
+  phone: '',
+  procedureType: '',
+  notes: '',
+};
+
+type MoveDrag = {
+  appt: any;
+  fromColumnId: string;
+  fromSlot: string;
+  hoverColumnId: string;
+  hoverSlot: string;
+  moved: boolean;
+  duration: number;
+};
+
+type EditApptForm = {
+  type: string;
+  userId: string;
+  dateTime: string;
+  endTime: string;
+  status: string;
+  salesStatus: string;
+  notes: string;
+};
+
+const emptyEditForm: EditApptForm = {
+  type: 'MEETING',
+  userId: '',
+  dateTime: '',
+  endTime: '',
+  status: 'PENDING',
+  salesStatus: '',
   notes: '',
 };
 
@@ -59,9 +165,10 @@ export const AppointmentsPage: React.FC = () => {
   const [form, setForm] = useState({ ...emptyForm });
   const [reschedule, setReschedule] = useState<any>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState<{ slot: string; column: any; appt?: any } | null>(null);
-  const [slotMenuAnchor, setSlotMenuAnchor] = useState<{ x: number; y: number } | null>(null);
-  const slotMenuRef = useRef<HTMLDivElement>(null);
+  const [editingAppt, setEditingAppt] = useState<any | null>(null);
+  const [editForm, setEditForm] = useState<EditApptForm>({ ...emptyEditForm });
+  const [moveDrag, setMoveDrag] = useState<MoveDrag | null>(null);
+  const moveDragRef = useRef<MoveDrag | null>(null);
   const [drag, setDrag] = useState<{ columnId: string; userName: string; role: string; slots: string[] } | null>(null);
   const [slotMode, setSlotMode] = useState<'appointment' | 'block'>('appointment');
   const dragRef = useRef<{ columnId: string; userName: string; role: string; slots: string[] } | null>(null);
@@ -78,6 +185,12 @@ export const AppointmentsPage: React.FC = () => {
   const canCreate = ['ADMIN', 'CALL_CENTER', 'SALES', 'BANKO'].includes(user?.role || '');
   const canArrive = ['ADMIN', 'CALL_CENTER', 'SALES', 'BANKO'].includes(user?.role || '');
   const canReschedule = canCreate;
+
+  const shiftDate = (days: number) => {
+    const base = date ? new Date(`${date}T00:00:00`) : new Date();
+    base.setDate(base.getDate() + days);
+    setDate(toLocalInput(base).slice(0, 10));
+  };
 
   const { data: workingHours = [] } = useQuery({
     queryKey: ['working-hours', { date }],
@@ -112,24 +225,11 @@ export const AppointmentsPage: React.FC = () => {
     },
   });
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (slotMenuAnchor && slotMenuRef.current && !slotMenuRef.current.contains(event.target as Node)) {
-        setSlotMenuAnchor(null);
-        setSelectedSlot(null);
-      }
-    };
-    if (slotMenuAnchor) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [slotMenuAnchor]);
-
   const { data: appointments = [], isLoading } = useQuery({
-    queryKey: ['appointments', { status, type, scope, channel, patientId: patientFilterId }],
+    queryKey: ['appointments', { status, type, scope, channel, patientId: patientFilterId, date }],
     queryFn: async () => {
+      const dayFrom = !patientFilterId && date ? new Date(`${date}T00:00:00`).toISOString() : undefined;
+      const dayTo = !patientFilterId && date ? new Date(`${date}T23:59:59.999`).toISOString() : undefined;
       const res = await api.get('/appointments', {
         params: {
           ...(status ? { status } : {}),
@@ -137,6 +237,8 @@ export const AppointmentsPage: React.FC = () => {
           ...(scope ? { scope } : {}),
           ...(channel ? { channel } : {}),
           ...(patientFilterId ? { patientId: patientFilterId } : {}),
+          ...(dayFrom ? { from: dayFrom } : {}),
+          ...(dayTo ? { to: dayTo } : {}),
         },
       });
       return res.data.data as any[];
@@ -146,11 +248,6 @@ export const AppointmentsPage: React.FC = () => {
   const { data: patients = [] } = useQuery({
     queryKey: ['patients'],
     queryFn: async () => (await api.get('/patients')).data.data as any[],
-  });
-
-  const { data: leads = [] } = useQuery({
-    queryKey: ['leads'],
-    queryFn: async () => (await api.get('/leads')).data.data as any[],
   });
 
   const { data: staff = [] } = useQuery({
@@ -168,13 +265,21 @@ export const AppointmentsPage: React.FC = () => {
     [staff, form.type]
   );
 
+  const editStaffOptions = useMemo(
+    () =>
+      staff.filter((s: any) =>
+        editForm.type === 'MEETING' ? s.role === 'SALES' : s.role === 'DENTIST'
+      ),
+    [staff, editForm.type]
+  );
+
   const allStaff = useMemo(() => staff, [staff]);
 
   const visibleAppointments = useMemo(() => {
     const base =
       patientFilterId || !date
         ? appointments
-        : appointments.filter((a) => String(a.appointmentDate || '').slice(0, 10) === date);
+        : appointments.filter((a) => toLocalDate(a.appointmentDate) === date);
     if (scope === 'today') return base.filter((a) => isToday(a.appointmentDate));
     if (scope === 'upcoming') return base.filter((a) => new Date(a.appointmentDate).getTime() > Date.now());
     if (scope === 'past') return base.filter((a) => new Date(a.appointmentDate).getTime() < Date.now());
@@ -208,29 +313,41 @@ export const AppointmentsPage: React.FC = () => {
   };
 
   const slotColumns = useMemo(() => {
-    const source = allStaff.filter((s: any) => s.role === 'SALES' || s.role === 'DENTIST');
-    return source.map((s: any) => ({
-      id: s.id,
-      name: s.name,
-      role: s.role,
-      appointments: visibleAppointments.filter((a: any) => (a.user?.id || a.userId) === s.id),
-    }));
-  }, [allStaff, visibleAppointments]);
+    const columns = new Map<string, any>();
+    allStaff
+      .filter((s: any) => s.role === 'SALES' || s.role === 'DENTIST')
+      .forEach((s: any) => {
+        columns.set(s.id, { id: s.id, name: s.name, role: s.role, appointments: [] });
+      });
 
-  const slotSlots = useMemo(() => {
-    let start = '09:00';
-    let end = '18:00';
+    visibleAppointments.forEach((a: any) => {
+      const uid = a.user?.id || a.userId;
+      if (!uid || columns.has(uid)) return;
+      columns.set(uid, {
+        id: uid,
+        name: a.user?.name || 'Bilinmeyen Personel',
+        role: a.user?.role || (a.type === 'MEETING' ? 'SALES' : 'DENTIST'),
+        appointments: [],
+      });
+    });
 
-    const list = workingHours as any[];
-    if (list.length) {
-      const starts = list.map((w) => w.start).filter(Boolean).sort();
-      const ends = list.map((w) => w.end).filter(Boolean).sort();
-      if (starts.length) start = starts[0];
-      if (ends.length) end = ends[ends.length - 1];
+    const result = Array.from(columns.values());
+    result.forEach((c: any) => {
+      c.appointments = visibleAppointments.filter((a: any) => (a.user?.id || a.userId) === c.id);
+    });
+
+    const unassigned = visibleAppointments.filter((a: any) => !(a.user?.id || a.userId));
+    if (unassigned.length) {
+      result.push({
+        id: UNASSIGNED_COLUMN,
+        name: 'Atanmadı',
+        role: 'UNASSIGNED',
+        appointments: unassigned,
+      });
     }
 
-    return generateTimeSlots(start, end, 15);
-  }, [workingHours]);
+    return result;
+  }, [allStaff, visibleAppointments]);
 
   const toMin = (t: string) => {
     const [h, m] = t.split(':').map(Number);
@@ -244,16 +361,53 @@ export const AppointmentsPage: React.FC = () => {
     return `${h}:${m}`;
   };
 
-  const slotTimeOf = (d: any) => String(d || '').slice(11, 16);
+  const slotSlots = useMemo(() => {
+    let start = '09:00';
+    let end = '18:00';
+
+    const list = workingHours as any[];
+    if (list.length) {
+      const starts = list.map((w) => w.start).filter(Boolean).sort();
+      const ends = list.map((w) => w.end).filter(Boolean).sort();
+      if (starts.length) start = starts[0];
+      if (ends.length) end = ends[ends.length - 1];
+    }
+
+    let startMin = Math.floor(toMin(start) / 15) * 15;
+    let endMin = Math.ceil(toMin(end) / 15) * 15;
+    visibleAppointments.forEach((a: any) => {
+      const apptStart = toLocalTime(a.appointmentDate);
+      if (!apptStart) return;
+      const startValue = toMin(apptStart);
+      if (!Number.isNaN(startValue)) {
+        startMin = Math.min(startMin, Math.floor(startValue / 15) * 15);
+      }
+      const apptEnd = a.endDate ? toLocalTime(a.endDate) : addMinutes(apptStart, a.duration || 30);
+      const endValue = toMin(apptEnd);
+      if (!Number.isNaN(endValue)) {
+        endMin = Math.max(endMin, Math.ceil(endValue / 15) * 15);
+      }
+    });
+
+    const toTime = (mins: number) =>
+      `${Math.floor(mins / 60).toString().padStart(2, '0')}:${(mins % 60).toString().padStart(2, '0')}`;
+
+    return generateTimeSlots(toTime(startMin), toTime(Math.min(endMin, 23 * 60 + 45)), 15);
+  }, [workingHours, visibleAppointments]);
+
+  const slotTimeOf = (d: any) => toLocalTime(d);
 
   const apptAt = useMemo(
-    () => (c: any, slot: string) =>
-      c.appointments.find((a: any) => {
-        const start = slotTimeOf(a.appointmentDate);
-        const end = a.endDate ? slotTimeOf(a.endDate) : addMinutes(start, 30);
-        const t = toMin(slot);
-        return t >= toMin(start) && t < toMin(end);
-      }),
+    () => (c: any, slot: string) => {
+      const slotStart = toMin(slot);
+      const slotEnd = slotStart + 15;
+      return c.appointments.find((a: any) => {
+        const start = toMin(slotTimeOf(a.appointmentDate));
+        const rawEnd = a.endDate ? toMin(slotTimeOf(a.endDate)) : start + (a.duration || 30);
+        const end = rawEnd > start ? rawEnd : start + (a.duration || 30);
+        return start < slotEnd && end > slotStart;
+      });
+    },
     []
   );
 
@@ -304,44 +458,6 @@ export const AppointmentsPage: React.FC = () => {
     dragRef.current = drag;
   }, [drag]);
 
-  useEffect(() => {
-    const up = () => {
-      const d = dragRef.current;
-      if (d && d.slots.length) {
-        const sorted = [...d.slots].sort((a, b) => toMin(a) - toMin(b));
-        const startTime = sorted[0];
-        const endTime = addMinutes(sorted[sorted.length - 1], 15);
-        if (slotMode === 'block') {
-          setBlockModal({
-            userId: d.columnId,
-            userName: d.userName,
-            date,
-            startTime,
-            endTime,
-            status: 'LEAVE',
-            reason: '',
-          });
-        } else {
-          setForm({
-            ...emptyForm,
-            target: 'patient',
-            patientId: '',
-            leadId: '',
-            type: d.role === 'DENTIST' ? 'DENTIST' : 'MEETING',
-            userId: d.columnId,
-            dateTime: `${date}T${startTime}`,
-            endTime,
-            notes: '',
-          });
-          setCreateOpen(true);
-        }
-      }
-      setDrag(null);
-    };
-    window.addEventListener('mouseup', up);
-    return () => window.removeEventListener('mouseup', up);
-  }, [date, slotMode]);
-
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['appointments'] });
     queryClient.invalidateQueries({ queryKey: ['visits'] });
@@ -361,6 +477,11 @@ export const AppointmentsPage: React.FC = () => {
         campaignId: form.campaignId || undefined,
         appointmentDate: fromLocalInput(form.dateTime),
         endDate: form.endTime ? fromLocalInput(`${datePart}T${form.endTime}`) : undefined,
+        unitNo: form.unitNo ? Number(form.unitNo) : undefined,
+        duration: form.duration ? Number(form.duration) : undefined,
+        title: form.title || undefined,
+        phone: form.phone || undefined,
+        procedureType: form.procedureType || undefined,
         notes: form.notes || undefined,
       });
     },
@@ -399,6 +520,177 @@ export const AppointmentsPage: React.FC = () => {
     },
     onError: (err) => alert(apiError(err)),
   });
+
+  const openAppointment = useCallback((appt: any) => {
+    setEditingAppt(appt);
+    setEditForm({
+      type: appt.type,
+      userId: appt.user?.id || appt.userId || '',
+      dateTime: toLocalInput(appt.appointmentDate),
+      endTime: appt.endDate ? toLocalTime(appt.endDate) : '',
+      status: appt.status,
+      salesStatus: appt.salesStatus || '',
+      notes: appt.notes || '',
+    });
+  }, []);
+
+  const editMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingAppt) return;
+      const datePart = editForm.dateTime.slice(0, 10);
+      await api.patch(`/appointments/${editingAppt.id}`, {
+        type: editForm.type,
+        userId: editForm.userId || null,
+        appointmentDate: fromLocalInput(editForm.dateTime),
+        endDate: editForm.endTime ? fromLocalInput(`${datePart}T${editForm.endTime}`) : null,
+        status: editForm.status,
+        salesStatus: editForm.type === 'MEETING' ? editForm.salesStatus || null : null,
+        notes: editForm.notes || undefined,
+      });
+    },
+    onSuccess: () => {
+      invalidate();
+      setEditingAppt(null);
+    },
+    onError: (err) => alert(apiError(err)),
+  });
+
+  const salesStatusMutation = useMutation({
+    mutationFn: async ({ id, salesStatus }: { id: string; salesStatus: string | null }) => {
+      await api.patch(`/appointments/${id}`, { salesStatus });
+    },
+    onSuccess: invalidate,
+    onError: (err) => alert(apiError(err)),
+  });
+
+  const moveMutation = useMutation({
+    mutationFn: async (payload: {
+      id: string;
+      userId: string;
+      appointmentDate: string;
+      endDate: string;
+    }) => {
+      await api.patch(`/appointments/${payload.id}`, {
+        userId: payload.userId,
+        appointmentDate: payload.appointmentDate,
+        endDate: payload.endDate,
+      });
+    },
+    onSuccess: invalidate,
+    onError: (err) => alert(apiError(err)),
+  });
+
+  useEffect(() => {
+    moveDragRef.current = moveDrag;
+  }, [moveDrag]);
+
+  useEffect(() => {
+    const up = () => {
+      const moving = moveDragRef.current;
+      if (moving) {
+        const targetColumn = slotColumns.find((c: any) => c.id === moving.hoverColumnId);
+        const samePlace =
+          moving.hoverColumnId === moving.fromColumnId && moving.hoverSlot === moving.fromSlot;
+
+        if (moving.moved && !samePlace) {
+          const targetUnassigned = moving.hoverColumnId === UNASSIGNED_COLUMN;
+          const compatible =
+            !targetUnassigned &&
+            (moving.appt.type === 'MEETING'
+              ? targetColumn?.role === 'SALES'
+              : targetColumn?.role === 'DENTIST');
+          const targetState = slotState(moving.hoverColumnId, moving.hoverSlot);
+          const targetBlocked = !!blockAt(moving.hoverColumnId, moving.hoverSlot);
+          if (targetUnassigned) {
+            alert('Randevu bir personele atanmalıdır.');
+          } else if (!compatible) {
+            alert(
+              moving.appt.type === 'MEETING'
+                ? 'Görüşme randevusu sadece satış personeline taşınabilir.'
+                : 'Muayene/tedavi randevusu sadece doktora taşınabilir.'
+            );
+          } else if (targetState.closed || targetBlocked) {
+            alert('Seçilen saat kapalı veya molada; randevu taşınamaz.');
+          } else {
+            const targetStart = toMin(moving.hoverSlot);
+            const targetEnd = targetStart + moving.duration;
+            const occupied = visibleAppointments.some((a: any) => {
+              if (a.id === moving.appt.id) return false;
+              const uid = a.user?.id || a.userId;
+              if (uid !== moving.hoverColumnId) return false;
+              const start = toMin(slotTimeOf(a.appointmentDate));
+              const end = a.endDate
+                ? toMin(slotTimeOf(a.endDate))
+                : start + (a.duration || 30);
+              return targetStart < end && targetEnd > start;
+            });
+            if (occupied) {
+              alert('Seçilen saatte başka bir randevu bulunuyor.');
+            } else {
+              moveMutation.mutate({
+                id: moving.appt.id,
+                userId: moving.hoverColumnId,
+                appointmentDate: fromLocalInput(`${date}T${moving.hoverSlot}`),
+                endDate: fromLocalInput(`${date}T${addMinutes(moving.hoverSlot, moving.duration)}`),
+              });
+            }
+          }
+          setMoveDrag(null);
+          setDrag(null);
+          return;
+        }
+
+        openAppointment(moving.appt);
+        setMoveDrag(null);
+        setDrag(null);
+        return;
+      }
+
+      const d = dragRef.current;
+      if (d && d.slots.length) {
+        const sorted = [...d.slots].sort((a, b) => toMin(a) - toMin(b));
+        const startTime = sorted[0];
+        const endTime = addMinutes(sorted[sorted.length - 1], 15);
+        if (slotMode === 'block') {
+          setBlockModal({
+            userId: d.columnId,
+            userName: d.userName,
+            date,
+            startTime,
+            endTime,
+            status: 'LEAVE',
+            reason: '',
+          });
+        } else {
+          setForm({
+            ...emptyForm,
+            target: 'patient',
+            patientId: '',
+            leadId: '',
+            type: d.role === 'DENTIST' ? 'EXAMINATION' : 'MEETING',
+            userId: d.columnId,
+            dateTime: `${date}T${startTime}`,
+            endTime,
+            notes: '',
+          });
+          setCreateOpen(true);
+        }
+      }
+      setDrag(null);
+    };
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, [
+    date,
+    slotMode,
+    slotColumns,
+    visibleAppointments,
+    workingHours,
+    weeklySchedules,
+    scheduleBlocks,
+    moveMutation,
+    openAppointment,
+  ]);
 
   const blockMutation = useMutation({
     mutationFn: async (payload: any) => {
@@ -486,7 +778,20 @@ export const AppointmentsPage: React.FC = () => {
         </div>
 
         {!patientFilterId && (
-          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="max-w-[170px]" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => shiftDate(-1)}>
+              ← Önceki Gün
+            </Button>
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="max-w-[160px]"
+            />
+            <Button size="sm" variant="secondary" onClick={() => shiftDate(1)}>
+              Sonraki Gün →
+            </Button>
+          </div>
         )}
 
         <Select value={scope} onChange={(e) => setScope(e.target.value)} className="max-w-[170px]">
@@ -557,7 +862,13 @@ export const AppointmentsPage: React.FC = () => {
                 <span className="inline-block h-3 w-3 rounded-sm bg-blue-500" /> Görüşme
               </span>
               <span className="flex items-center gap-1">
-                <span className="inline-block h-3 w-3 rounded-sm bg-emerald-500" /> Muayene / Tedavi
+                <span className="inline-block h-3 w-3 rounded-sm bg-emerald-500" /> Satış Oldu / Tedavi
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-3 w-3 rounded-sm bg-red-500" /> Olumsuz
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-3 w-3 rounded-sm bg-violet-500" /> Tekrar Aranacak
               </span>
               <span className="flex items-center gap-1">
                 <span className="inline-block h-3 w-3 rounded-sm bg-amber-500" /> Öğle
@@ -568,10 +879,17 @@ export const AppointmentsPage: React.FC = () => {
               <span className="text-slate-500">
                 {slotMode === 'block'
                   ? 'Fareyle slotları sürükleyip seçin, bıraktığınızda kapatma penceresi açılır.'
-                  : 'Slota tıklayın veya sürükleyerek aralık seçin; randevu penceresi açılır.'}
+                  : 'Randevuyu tutup başka saat/personele sürükleyin; açmak için üzerine tıklayın.'}
               </span>
             </div>
-            <div className="overflow-x-auto select-none" onMouseLeave={() => setDrag(null)}>
+            <div
+              className="overflow-x-auto select-none"
+              onMouseLeave={() => {
+                moveDragRef.current = null;
+                setMoveDrag(null);
+                setDrag(null);
+              }}
+            >
               <table className="w-full border-collapse text-sm">
                 <thead>
                   <tr>
@@ -584,15 +902,17 @@ export const AppointmentsPage: React.FC = () => {
                         className="border border-slate-300 bg-slate-100 px-2 py-2 text-left text-xs font-bold text-slate-800"
                       >
                         {c.name}
-                        <span className="ml-1 font-normal text-slate-500">
-                          - {ROLE_LABEL[c.role] || c.role}
-                        </span>
+                        {c.role !== 'UNASSIGNED' && (
+                          <span className="ml-1 font-normal text-slate-500">
+                            - {ROLE_LABEL[c.role] || c.role}
+                          </span>
+                        )}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {slotSlots.map((slot) => (
+                  {slotSlots.map((slot, slotIndex) => (
                     <tr key={slot}>
                       <td className="sticky left-0 z-10 border border-slate-300 bg-slate-100 px-2 py-1 font-mono text-xs font-semibold text-slate-600">
                         {slot}
@@ -602,36 +922,77 @@ export const AppointmentsPage: React.FC = () => {
                         const block = blockAt(c.id, slot);
                         const cellState = slotState(c.id, slot);
                         const outside = cellState.closed;
+                        const isUnassignedColumn = c.id === UNASSIGNED_COLUMN;
+                        const isInactiveColumn =
+                          isUnassignedColumn || (c.role !== 'SALES' && c.role !== 'DENTIST');
                         const isSelected = !!(drag && drag.columnId === c.id && drag.slots.includes(slot));
 
                         if (appt) {
                           const start = slotTimeOf(appt.appointmentDate);
-                          const isStart = start === slot;
+                          const end = appt.endDate
+                            ? slotTimeOf(appt.endDate)
+                            : addMinutes(start, appt.duration || 30);
+                          const previousSlot = slotIndex > 0 ? slotSlots[slotIndex - 1] : null;
+                          const isStart = !previousSlot || apptAt(c, previousSlot)?.id !== appt.id;
                           const tone =
-                            appt.type === 'MEETING'
-                              ? 'bg-blue-100 text-blue-900 border-l-4 border-l-blue-500'
-                              : 'bg-emerald-100 text-emerald-900 border-l-4 border-l-emerald-500';
+                            appt.salesStatus === 'SOLD'
+                              ? 'bg-emerald-100 text-emerald-900 border-l-4 border-l-emerald-500'
+                              : appt.salesStatus === 'NEGATIVE'
+                                ? 'bg-red-100 text-red-900 border-l-4 border-l-red-500'
+                                : appt.salesStatus === 'CALLBACK'
+                                  ? 'bg-violet-100 text-violet-900 border-l-4 border-l-violet-500'
+                                  : appt.type === 'MEETING'
+                                    ? 'bg-blue-100 text-blue-900 border-l-4 border-l-blue-500'
+                                    : 'bg-emerald-100 text-emerald-900 border-l-4 border-l-emerald-500';
                           return (
                             <td
                               key={c.id}
-                              className={`border border-slate-300 px-2 py-1 align-top cursor-pointer ${tone}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedSlot({ slot, column: c, appt });
-                                setSlotMenuAnchor({ x: e.clientX, y: e.clientY });
+                              title="Açmak için tıklayın; başka saat veya personele taşımak için sürükleyin."
+                              className={`border border-slate-300 px-2 py-1 align-top cursor-grab active:cursor-grabbing ${tone} ${
+                                moveDrag?.appt.id === appt.id ? 'opacity-60' : ''
+                              }`}
+                              onMouseDown={(e) => {
+                                if (e.button !== 0) return;
+                                e.preventDefault();
+                                const apptStart = slotTimeOf(appt.appointmentDate);
+                                const apptEnd = appt.endDate
+                                  ? slotTimeOf(appt.endDate)
+                                  : addMinutes(apptStart, appt.duration || 30);
+                                setMoveDrag({
+                                  appt,
+                                  fromColumnId: c.id,
+                                  fromSlot: apptStart,
+                                  hoverColumnId: c.id,
+                                  hoverSlot: apptStart,
+                                  moved: false,
+                                  duration: Math.max(
+                                    15,
+                                    Math.round((toMin(apptEnd) - toMin(apptStart)) / 15) * 15
+                                  ),
+                                });
+                              }}
+                              onMouseEnter={() => {
+                                if (moveDrag) {
+                                  setMoveDrag((m) =>
+                                    m ? { ...m, hoverColumnId: c.id, hoverSlot: slot, moved: true } : m
+                                  );
+                                }
                               }}
                             >
                               {isStart ? (
                                 <>
                                   <p className="text-xs font-bold text-slate-900">
-                                    {appt.patient?.name || appt.lead?.name || '-'}{' '}
+                                    {appt.patient?.name || appt.lead?.name || appt.title || appt.phone || '-'}{' '}
                                     {appt.patient?.surname || appt.lead?.surname || ''}
                                   </p>
                                   <p className="text-[10px] font-medium text-slate-600">
-                                    {appt.channel || 'Bilinmiyor'}
+                                    {start} - {end} · {appt.channel || 'Bilinmiyor'}
                                   </p>
                                   <p className="text-[10px] text-slate-500">
                                     {APPT_TYPE_LABEL[appt.type] || appt.type}
+                                    {appt.salesStatus
+                                      ? ` · ${SALES_STATUS_LABEL[appt.salesStatus] || appt.salesStatus}`
+                                      : ''}
                                   </p>
                                 </>
                               ) : (
@@ -668,15 +1029,38 @@ export const AppointmentsPage: React.FC = () => {
                           );
                         }
 
-                        const base = outside
-                          ? `${cellState.tone} cursor-not-allowed`
-                          : 'bg-white text-slate-300 hover:bg-blue-50 cursor-pointer';
+                        const isMoveTarget =
+                          !!moveDrag &&
+                          moveDrag.moved &&
+                          moveDrag.hoverColumnId === c.id &&
+                          moveDrag.hoverSlot === slot;
+                        const moveCompatible =
+                          !moveDrag ||
+                          (!isInactiveColumn &&
+                            (moveDrag.appt.type === 'MEETING' ? c.role === 'SALES' : c.role === 'DENTIST'));
+                        const base = isInactiveColumn
+                          ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+                          : outside
+                            ? `${cellState.tone} cursor-not-allowed`
+                            : 'bg-white text-slate-300 hover:bg-blue-50 cursor-pointer';
                         return (
                           <td
                             key={c.id}
-                            title={outside ? `${cellState.label} - randevu verilemez` : undefined}
+                            title={
+                              isUnassignedColumn
+                                ? 'Personel atanmamış randevular'
+                                : outside
+                                  ? `${cellState.label} - randevu verilemez`
+                                  : undefined
+                            }
                             className={`border border-slate-300 px-2 py-1 text-center align-top select-none text-[10px] font-semibold ${base} ${
-                              !outside && slotMode === 'block' ? 'cursor-crosshair' : ''
+                              !outside && !isInactiveColumn && slotMode === 'block' ? 'cursor-crosshair' : ''
+                            } ${
+                              isMoveTarget
+                                ? moveCompatible
+                                  ? 'bg-blue-200 text-blue-900 ring-2 ring-inset ring-blue-500'
+                                  : 'bg-red-100 text-red-700 ring-2 ring-inset ring-red-400'
+                                : ''
                             }`}
                             style={
                               isSelected
@@ -684,12 +1068,20 @@ export const AppointmentsPage: React.FC = () => {
                                 : undefined
                             }
                             onMouseDown={() => {
-                              if (!outside) {
+                              if (!outside && !isInactiveColumn && !moveDrag) {
                                 setDrag({ columnId: c.id, userName: c.name, role: c.role, slots: [slot] });
                               }
                             }}
                             onMouseEnter={() => {
-                              if (!outside) {
+                              if (moveDrag) {
+                                if (!outside) {
+                                  setMoveDrag((m) =>
+                                    m ? { ...m, hoverColumnId: c.id, hoverSlot: slot, moved: true } : m
+                                  );
+                                }
+                                return;
+                              }
+                              if (!outside && !isInactiveColumn) {
                                 setDrag((d) =>
                                   d && d.columnId === c.id && !d.slots.includes(slot)
                                     ? { ...d, slots: [...d.slots, slot] }
@@ -698,7 +1090,7 @@ export const AppointmentsPage: React.FC = () => {
                               }
                             }}
                           >
-                            {isSelected ? '✓' : outside ? cellState.label : ''}
+                            {isSelected ? '✓' : isMoveTarget ? '⇚' : outside ? cellState.label : ''}
                           </td>
                         );
                       })}
@@ -707,59 +1099,6 @@ export const AppointmentsPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            {slotMenuAnchor && selectedSlot && (
-              <div 
-                ref={slotMenuRef}
-                className="fixed z-50 w-48 bg-white rounded-lg shadow-lg border border-slate-200 py-1"
-                style={{ top: slotMenuAnchor.y, left: slotMenuAnchor.x }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button 
-                  className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100"
-                  onClick={() => {
-                    setForm({
-                      ...emptyForm,
-                      target: selectedSlot.appt.patient ? 'patient' : 'lead',
-                      patientId: selectedSlot.appt.patientId || '',
-                      leadId: selectedSlot.appt.leadId || '',
-                      type: selectedSlot.appt.type,
-                      userId: selectedSlot.column.id,
-                      dateTime: toLocalInput(new Date(`${date}T${selectedSlot.slot}`)),
-                      notes: selectedSlot.appt.notes || '',
-                    });
-                    setCreateOpen(true);
-                  }}
-                >
-                  Düzenle
-                </button>
-                <button 
-                  className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100"
-                  onClick={() => {
-                    arriveMutation.mutate(selectedSlot.appt.id);
-                  }}
-                  disabled={arriveMutation.isPending || selectedSlot.appt.status === 'CANCELLED' || selectedSlot.appt.status === 'NO_SHOW'}
-                >
-                  Geliş Yap
-                </button>
-                <button 
-                  className="w-full text-left px-4 py-2 text-sm text-amber-600 hover:bg-amber-50"
-                  onClick={() => {
-                    setReschedule(selectedSlot.appt);
-                    setRescheduleDate(toLocalInput(selectedSlot.appt.appointmentDate));
-                  }}
-                >
-                  Ertele
-                </button>
-                <button 
-                  className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-                  onClick={() => {
-                    statusMutation.mutate({ id: selectedSlot.appt.id, status: 'CANCELLED' });
-                  }}
-                >
-                  İptal Et
-                </button>
-              </div>
-            )}
           </>
         ) : visibleAppointments.length === 0 ? (
           <Empty title="Randevu bulunamadı" hint="Filtreleri seçin veya yeni randevu oluşturun." />
@@ -774,6 +1113,7 @@ export const AppointmentsPage: React.FC = () => {
               'Personel',
               'Randevuyu Veren',
               'Durum',
+              'Satış Durumu',
               'Geliş',
               'İşlem',
             ]}
@@ -785,7 +1125,7 @@ export const AppointmentsPage: React.FC = () => {
                   <td className="px-4 py-3 font-mono text-xs text-slate-500">{a.randevuNo}</td>
                   <td className="px-4 py-3">
                     <p className="font-semibold text-slate-900">
-                      {person?.name} {person?.surname || ''}
+                      {person?.name || a.title || a.phone || 'Bilinmiyor'} {person?.surname || ''}
                     </p>
                     <p className="text-xs text-slate-400">
                       {a.patient ? a.patient.hastaNo : 'Lead · hasta kaydı yok'} · {person?.phone}
@@ -799,7 +1139,7 @@ export const AppointmentsPage: React.FC = () => {
                     <p className="text-slate-700">{a.channel || 'Bilinmiyor'}</p>
                     <p className="text-xs text-slate-400">{a.campaign?.name || '-'}</p>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{a.user?.name || '-'}</td>
+                  <td className="px-4 py-3 text-slate-600">{a.user?.name || 'Atanmadı'}</td>
                   <td className="px-4 py-3">
                     <p className="text-slate-700">{a.createdBy?.name || '-'}</p>
                     <p className="text-xs text-slate-400">{a.createdBy ? ROLE_LABEL[a.createdBy.role] : ''}</p>
@@ -816,6 +1156,34 @@ export const AppointmentsPage: React.FC = () => {
                         </option>
                       ))}
                     </Select>
+                  </td>
+                  <td className="px-4 py-3">
+                    {a.type === 'MEETING' ? (
+                      <Select
+                        value={a.salesStatus || ''}
+                        onChange={(e) =>
+                          salesStatusMutation.mutate({ id: a.id, salesStatus: e.target.value || null })
+                        }
+                        className={`text-xs py-1 max-w-[160px] ${
+                          a.salesStatus === 'SOLD'
+                            ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                            : a.salesStatus === 'NEGATIVE'
+                              ? 'border-red-400 bg-red-50 text-red-700'
+                              : a.salesStatus === 'CALLBACK'
+                                ? 'border-violet-400 bg-violet-50 text-violet-700'
+                                : ''
+                        }`}
+                      >
+                        <option value="">Belirlenmedi</option>
+                        {Object.entries(SALES_STATUS_LABEL).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <span className="text-xs text-slate-400">-</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     {a.visit ? (
@@ -839,18 +1207,23 @@ export const AppointmentsPage: React.FC = () => {
                     )}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {canReschedule && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setReschedule(a);
-                          setRescheduleDate(toLocalInput(a.appointmentDate));
-                        }}
-                      >
-                        Ertele
+                    <div className="flex justify-end gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => openAppointment(a)}>
+                        Aç
                       </Button>
-                    )}
+                      {canReschedule && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setReschedule(a);
+                            setRescheduleDate(toLocalInput(a.appointmentDate));
+                          }}
+                        >
+                          Ertele
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -913,16 +1286,11 @@ export const AppointmentsPage: React.FC = () => {
             />
           </Field>
         ) : (
-          <Field label="Lead *" hint="Lead hasta kaydına dönüşmeden randevu verilebilir.">
-            <Select value={form.leadId} onChange={(e) => setForm({ ...form, leadId: e.target.value })}>
-              <option value="">Lead seçin</option>
-              {leads.map((l: any) => (
-                <option key={l.id} value={l.id}>
-                  {l.name} · {l.phone} · {l.source}
-                  {l.patient ? ' (hastaya dönüştü)' : ''}
-                </option>
-              ))}
-            </Select>
+          <Field
+            label="Lead *"
+            hint="Lead hasta kaydına dönüşmeden randevu verilebilir. Kayıtlı değilse aynı ekrandan yeni lead oluşturabilirsiniz."
+          >
+            <LeadPicker value={form.leadId} onChange={(leadId) => setForm({ ...form, leadId })} />
           </Field>
         )}
 
@@ -975,19 +1343,52 @@ export const AppointmentsPage: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <Field label="Başlangıç Tarihi ve Saati *">
-            <Input
-              type="datetime-local"
+          <Field label="Başlangıç Tarihi ve Saati *" hint="Saatler 15 dakikalık slotlara göre seçilir.">
+            <DateTimeSlotInput
               value={form.dateTime}
-              onChange={(e) => setForm({ ...form, dateTime: e.target.value })}
+              onChange={(dateTime) => setForm({ ...form, dateTime })}
             />
           </Field>
           <Field label="Bitiş Saati" hint="Boş bırakılırsa randevu 30 dk kabul edilir.">
-            <Input
-              type="time"
+            <TimeSlotSelect
               value={form.endTime}
-              onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+              onChange={(endTime) => setForm({ ...form, endTime })}
+              allowEmpty
+              emptyLabel="Boş (30 dk)"
+              minTime={form.dateTime.slice(11, 16)}
             />
+          </Field>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Field label="Birim No">
+            <Input
+              type="number"
+              min={0}
+              value={form.unitNo}
+              onChange={(e) => setForm({ ...form, unitNo: e.target.value })}
+            />
+          </Field>
+          <Field label="Süre (dk)" hint="Bitiş saati boşsa kullanılır.">
+            <Input
+              type="number"
+              min={0}
+              value={form.duration}
+              onChange={(e) => setForm({ ...form, duration: e.target.value })}
+            />
+          </Field>
+          <Field label="İşlem Türü">
+            <Input
+              value={form.procedureType}
+              onChange={(e) => setForm({ ...form, procedureType: e.target.value })}
+              placeholder="örn. İmplant"
+            />
+          </Field>
+          <Field label="Başlık" className="md:col-span-2">
+            <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </Field>
+          <Field label="Randevu Telefonu">
+            <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
           </Field>
         </div>
 
@@ -997,6 +1398,166 @@ export const AppointmentsPage: React.FC = () => {
         <p className="text-xs text-slate-400">
           Randevu numarası otomatik oluşturulur. Randevuyu veren kişi olarak siz kaydedilirsiniz.
         </p>
+      </Modal>
+
+      <Modal
+        open={!!editingAppt}
+        onClose={() => setEditingAppt(null)}
+        title={`Randevu Detayı - ${editingAppt?.patient?.name || editingAppt?.lead?.name || ''}`}
+        wide
+        footer={
+          <>
+            {editingAppt && editingAppt.visit && (
+              <span className="mr-auto text-xs text-slate-500">
+                Geliş kaydı: <strong>{editingAppt.visit.protokolNo}</strong>
+              </span>
+            )}
+            {editingAppt &&
+              !editingAppt.visit &&
+              canArrive &&
+              editingAppt.status !== 'CANCELLED' &&
+              editingAppt.status !== 'NO_SHOW' && (
+                <Button
+                  variant="success"
+                  onClick={() => {
+                    arriveMutation.mutate(editingAppt.id);
+                    setEditingAppt(null);
+                  }}
+                  disabled={arriveMutation.isPending}
+                >
+                  Geliş Yap
+                </Button>
+              )}
+            {editingAppt && editingAppt.status !== 'CANCELLED' && (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  if (confirm('Bu randevuyu iptal etmek istiyor musunuz?')) {
+                    statusMutation.mutate({ id: editingAppt.id, status: 'CANCELLED' });
+                    setEditingAppt(null);
+                  }
+                }}
+              >
+                İptal Et
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setEditingAppt(null)}>
+              Kapat
+            </Button>
+            <Button onClick={() => editMutation.mutate()} disabled={editMutation.isPending || !editForm.dateTime}>
+              {editMutation.isPending ? 'Kaydediliyor...' : 'Kaydet'}
+            </Button>
+          </>
+        }
+      >
+        {editingAppt && (
+          <>
+            <div className="rounded-lg bg-slate-50 px-4 py-3">
+              <p className="text-sm font-semibold text-slate-900">
+                {editingAppt.patient?.name || editingAppt.lead?.name || '-'}{' '}
+                {editingAppt.patient?.surname || editingAppt.lead?.surname || ''}
+              </p>
+              <p className="text-xs text-slate-500">
+                {editingAppt.randevuNo} ·{' '}
+                {editingAppt.patient?.hastaNo
+                  ? editingAppt.patient.hastaNo
+                  : 'Lead · hasta kaydı yok'}{' '}
+                · {editingAppt.patient?.phone || editingAppt.lead?.phone || '-'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field label="Randevu Türü">
+                <Select
+                  value={editForm.type}
+                  onChange={(e) => setEditForm({ ...editForm, type: e.target.value, userId: '' })}
+                >
+                  {Object.entries(APPT_TYPE_LABEL).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field
+                label="Personel"
+                hint={
+                  editForm.type === 'MEETING'
+                    ? 'Görüşmeler satış personeli tarafından yapılır.'
+                    : 'Muayene/tedavi doktor tarafından yapılır.'
+                }
+              >
+                <Select
+                  value={editForm.userId}
+                  onChange={(e) => setEditForm({ ...editForm, userId: e.target.value })}
+                >
+                  <option value="">Atanmadı</option>
+                  {editStaffOptions.map((s: any) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({ROLE_LABEL[s.role]})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field label="Başlangıç Tarihi ve Saati *" hint="Saatler 15 dakikalık slotlara göre seçilir.">
+                <DateTimeSlotInput
+                  value={editForm.dateTime}
+                  onChange={(dateTime) => setEditForm({ ...editForm, dateTime })}
+                />
+              </Field>
+              <Field label="Bitiş Saati" hint="Boş bırakılırsa randevu 30 dk kabul edilir.">
+                <TimeSlotSelect
+                  value={editForm.endTime}
+                  onChange={(endTime) => setEditForm({ ...editForm, endTime })}
+                  allowEmpty
+                  emptyLabel="Boş (30 dk)"
+                  minTime={editForm.dateTime.slice(11, 16)}
+                />
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field label="Durum">
+                <Select
+                  value={editForm.status}
+                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                >
+                  {Object.entries(APPT_STATUS_LABEL).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {editForm.type === 'MEETING' && (
+                <Field label="Satış Durumu" hint="Görüşme sonrası sonucu seçin.">
+                  <Select
+                    value={editForm.salesStatus}
+                    onChange={(e) => setEditForm({ ...editForm, salesStatus: e.target.value })}
+                  >
+                    <option value="">Belirlenmedi</option>
+                    {Object.entries(SALES_STATUS_LABEL).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+
+            <Field label="Not">
+              <Textarea
+                rows={2}
+                value={editForm.notes}
+                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+              />
+            </Field>
+          </>
+        )}
       </Modal>
 
       <Modal
@@ -1014,8 +1575,8 @@ export const AppointmentsPage: React.FC = () => {
           </>
         }
       >
-        <Field label="Yeni Tarih ve Saat">
-          <Input type="datetime-local" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)} />
+        <Field label="Yeni Tarih ve Saat" hint="Saatler 15 dakikalık slotlara göre seçilir.">
+          <DateTimeSlotInput value={rescheduleDate} onChange={setRescheduleDate} />
         </Field>
       </Modal>
 
@@ -1045,17 +1606,16 @@ export const AppointmentsPage: React.FC = () => {
             </p>
             <div className="grid grid-cols-2 gap-4">
               <Field label="Başlangıç">
-                <Input
-                  type="time"
+                <TimeSlotSelect
                   value={blockModal.startTime}
-                  onChange={(e) => setBlockModal({ ...blockModal, startTime: e.target.value })}
+                  onChange={(startTime) => setBlockModal({ ...blockModal, startTime })}
                 />
               </Field>
               <Field label="Bitiş">
-                <Input
-                  type="time"
+                <TimeSlotSelect
                   value={blockModal.endTime}
-                  onChange={(e) => setBlockModal({ ...blockModal, endTime: e.target.value })}
+                  onChange={(endTime) => setBlockModal({ ...blockModal, endTime })}
+                  minTime={blockModal.startTime}
                 />
               </Field>
             </div>
@@ -1082,3 +1642,4 @@ export const AppointmentsPage: React.FC = () => {
     </div>
   );
 };
+

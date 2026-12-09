@@ -1,7 +1,7 @@
-# CRDent — Diş Kliniği Modüler CRM
+# Okliva — Diş Kliniği Modüler CRM
 
 ## Proje Hakkında
-CRDent, diş klinikleri için modüler, mobil uyumlu, rol tabanlı erişimli bir CRM/SaaS yazılımıdır. Portainer (Docker) üzerinde çalışır, Cloudflare ile yönlendirme yapılır. GitHub'dan otomatik deploy edilir.
+Okliva, Okliva Diş Kliniği için modüler, mobil uyumlu, rol tabanlı erişimli bir CRM yazılımıdır. Portainer (Docker) üzerinde çalışır; CRM `demo.okliva.com.tr`, pazarlama sitesi `okliva.com.tr` alan adıyla Cloudflare üzerinden yayınlanır. GitHub'dan otomatik deploy edilir. Demo hesap veya hazır hasta verisi içermez; ilk açılışta yönetici hesabı oluşturulur. Pazarlama sitesinde blog ve referanslar bulunur; `okliva.com.tr/panel` altındaki içerik paneli (yalnızca ADMIN) blog, referans ve AI destekli içerik üretimini yönetir.
 
 ## Hasta Yolculuğu (Temel Akış)
 
@@ -63,22 +63,24 @@ CRDent, diş klinikleri için modüler, mobil uyumlu, rol tabanlı erişimli bir
 
 | Katman | Teknoloji |
 |--------|-----------|
-| Frontend | React 19 + TypeScript + Vite + Tailwind CSS + Zustand + React Hook Form + Zod + TanStack Query |
+| Frontend | React 18 + TypeScript + Vite + Tailwind CSS + Zustand + React Hook Form + Zod + TanStack Query |
+| Website | React 18 + TypeScript + Vite + Tailwind CSS + React Router + TanStack Query + react-markdown |
 | Backend | Node.js + Express + TypeScript + Prisma ORM + JWT + bcryptjs |
 | Veritabanı | PostgreSQL 15+ |
 | Container | Docker + Docker Compose + Portainer |
 | CI/CD | GitHub Actions (build) → Portainer (deploy) |
 | DNS/Yönlendirme | Cloudflare (sen yapıyorsun) |
 
-## Port Dağılımı (4000–4050)
+## Port Dağılımı (4100–4105)
 
 | Hizmet | Dış Port | İç Port | Açıklama |
 |--------|----------|---------|----------|
-| Frontend | 4100 | 80 | Kullanıcı arayüzü |
+| CRM Frontend | 4100 | 80 | Kullanıcı arayüzü |
 | Backend API | 4101 | 3001 | REST API |
 | PostgreSQL | 4102 | 5432 | Veritabanı (yalnızca backend erişebilir) |
 | Redis (opsiyonel) | 4103 | 6379 | Hatırlatma kuyruğu |
 | Adminer | 4104 | 8080 | DB GUI (kısıtlanabilir) |
+| Website | 4105 | 80 | Pazarlama sitesi + içerik paneli |
 
 ## Veritabanı Şeması (Prisma)
 
@@ -218,6 +220,40 @@ model MessageLog {
   content     String
   sentAt      DateTime @default(now())
 }
+
+enum BlogPostStatus { DRAFT, PUBLISHED }
+
+model BlogPost {
+  id              String         @id @default(uuid())
+  slug            String         @unique
+  title           String
+  excerpt         String?
+  content         String
+  coverImageUrl   String?
+  status          BlogPostStatus @default(DRAFT)
+  authorName      String?
+  tags            String[]
+  metaTitle       String?
+  metaDescription String?
+  aiGenerated     Boolean        @default(false)
+  publishedAt     DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+}
+
+model Reference {
+  id          String   @id @default(uuid())
+  name        String
+  title       String?
+  company     String?
+  quote       String
+  imageUrl    String?
+  rating      Int      @default(5)
+  isPublished Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
 ```
 
 ## Meta Entegrasyonu (Altyapı)
@@ -232,11 +268,20 @@ Güvenlik: `X-Hub-Signature-256` imza doğrulaması, `appsecret_proof`, token ş
 
 Meta App ID, App Secret, WhatsApp Phone Number ID, WABA ID bilgileri `.env` dosyasına girilir (sen panele gireceksin).
 
+## Website ve İçerik Yönetimi
+
+- Pazarlama sitesi `website/` klasöründedir; `okliva.com.tr` üzerinde yayınlanır ve `/api` isteklerini backend'e proxy'ler.
+- Genel API: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/references`.
+- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, referans CRUD, `GET /ai/status`, `POST /ai/generate`.
+- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/referanslar`, `/panel/ai`.
+- AI içerik üretimi Gemini REST API ile yapılır; `GEMINI_API_KEY` ve `GEMINI_MODEL` (varsayılan `gemini-2.5-flash`) ortam değişkenleri kullanılır. Anahtar yoksa AI endpointleri 503 döner.
+- Panel girişi CRM kullanıcı tablosunu kullanır (`POST /api/auth/login`); yalnızca ADMIN hesapları kabul edilir.
+
 ## Dosya Yapısı
 
 ```
-CRDent/
-├── frontend/               # React 19 + Vite + TS + Tailwind
+okliva-crm/
+├── frontend/               # React 18 + Vite + TS + Tailwind
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── layout/     # Sidebar, Header
@@ -253,6 +298,18 @@ CRDent/
 │   │   └── App.tsx
 │   ├── package.json
 │   ├── vite.config.ts
+│   └── Dockerfile
+├── website/                # Pazarlama sitesi + içerik paneli
+│   ├── src/
+│   │   ├── components/     # SiteHeader, SiteFooter, BlogCard, ReferenceCard
+│   │   ├── pages/          # Ana sayfa, blog, referanslar
+│   │   ├── pages/panel/    # Blog/referans yönetimi, AI Studio
+│   │   ├── lib/            # api, auth, format
+│   │   └── App.tsx
+│   ├── public/
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── nginx.conf
 │   └── Dockerfile
 ├── backend/                # Express + TS + Prisma
 │   ├── src/
@@ -305,17 +362,19 @@ CRDent/
 | 10 | Raporlama (funnel, gelmedi/gelen, gelir, kampanya) | 4-5 gün |
 | 11 | SMS / E-posta / WhatsApp hatırlatma | 1 hafta |
 | 12 | Mobil uyumluluk, test, Portainer canlı deploy | 1 hafta |
+| 13 | Pazarlama sitesi, blog, referanslar ve AI içerik paneli | 1 hafta |
 
-**Toplam: ~9-10 hafta**
+**Toplam: ~10-11 hafta**
 
 ## Başlangıç Adımları
 
-1. `CRDent` klasöründe `docker-compose.yml` oluşturulur
+1. `okliva-crm` klasöründe `docker-compose.yml` oluşturulur
 2. `backend/` klasörü oluşturulur, Prisma schema yazılır, Express sunucu kurulur
 3. `frontend/` klasörü oluşturulur, React + Vite yapılandırılır
-4. `.env.example` oluşturulur
-5. GitHub repository oluşturulur, ilk commit atılır
-6. Portainer stack deploy edilir
+4. `website/` klasörü oluşturulur, pazarlama sitesi + içerik paneli yapılandırılır
+5. `.env.example` oluşturulur
+6. GitHub repository oluşturulur, ilk commit atılır
+7. Portainer stack deploy edilir
 
 ## Notlar
 
@@ -325,3 +384,5 @@ CRDent/
 - Tıbbi kayıtlar sadece Doktor ve Yönetici tarafından görülebilir
 - HBYS (Sağlık Bakanlığı) entegrasyonu YOK, sadece sistem akışı örneği olarak kullanıldı
 - Meta API bilgileri (App ID, Secret, Phone Number ID, WABA ID) sen panele gireceksin
+- Website içerik paneli `okliva.com.tr/panel` altındadır ve CRM ADMIN hesaplarıyla çalışır; AI anahtarı `GEMINI_API_KEY` olarak backend ortamına eklenir
+- AI üretilen içerikler yayın öncesi kontrol edilmelidir; tıbbi tanı/tedavi garantisi üretilmez

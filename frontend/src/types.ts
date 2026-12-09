@@ -21,10 +21,32 @@ export type Patient = {
   surname: string;
   tc: string;
   phone: string;
+  mobilePhone?: string | null;
+  wiredPhone?: string | null;
   email?: string | null;
   birthDate?: string | null;
   gender?: string | null;
   address?: string | null;
+  city?: string | null;
+  town?: string | null;
+  postCode?: string | null;
+  nationality?: string | null;
+  profession?: string | null;
+  bloodGroup?: string | null;
+  controlPeriodMonth?: number | null;
+  specialCode?: string | null;
+  relativeName?: string | null;
+  relativePhone?: string | null;
+  referenceName?: string | null;
+  referencePatientId?: string | null;
+  organization?: string | null;
+  foreignPatientType?: string | null;
+  balance?: number | null;
+  notes?: string | null;
+  tariffId?: string | null;
+  tariff?: { id: string; name: string; year?: number | null } | null;
+  dentistId?: string | null;
+  dentist?: { id: string; name: string } | null;
   createdAt: string;
 };
 
@@ -35,6 +57,8 @@ export type AppointmentStatus =
   | 'COMPLETED'
   | 'CANCELLED'
   | 'NO_SHOW';
+
+export type SalesStatus = 'SOLD' | 'NEGATIVE' | 'CALLBACK';
 
 export type Appointment = {
   id: string;
@@ -49,11 +73,18 @@ export type Appointment = {
   createdBy?: { id: string; name: string; role: UserRole } | null;
   type: AppointmentType;
   status: AppointmentStatus;
+  salesStatus?: SalesStatus | null;
   channel?: string | null;
   campaignId?: string | null;
   campaign?: Campaign | null;
   appointmentDate: string;
   createdAt: string;
+  endDate?: string | null;
+  unitNo?: number | null;
+  duration?: number | null;
+  title?: string | null;
+  phone?: string | null;
+  procedureType?: string | null;
   notes?: string | null;
   visit?: { id: string; protokolNo: string; status: VisitStatus; visitDate?: string } | null;
 };
@@ -84,7 +115,10 @@ export type LeadStatus =
   | 'CLINIC_VISIT'
   | 'TREATMENT_APPROVED'
   | 'APPOINTMENT_BOOKED'
-  | 'SOLD';
+  | 'SOLD'
+  | 'IRRELEVANT'
+  | 'PRICE_HIGH'
+  | 'CALLBACK';
 
 export type Lead = {
   id: string;
@@ -100,6 +134,8 @@ export type Lead = {
   utmSource?: string | null;
   utmMedium?: string | null;
   utmCampaign?: string | null;
+  callbackAt?: string | null;
+  callbackNote?: string | null;
   createdAt: string;
   appointments?: Appointment[];
   visits?: Visit[];
@@ -115,6 +151,11 @@ export type TreatmentItem = {
   price: number;
   quantity: number;
   stepOrder: number;
+  tariffItemId?: string | null;
+  code?: string | null;
+  vatRate?: number | null;
+  discount?: number | null;
+  total?: number | null;
 };
 
 export type TreatmentPlan = {
@@ -126,6 +167,12 @@ export type TreatmentPlan = {
   status: TreatmentPlanStatus;
   totalPrice: number;
   discount: number;
+  subtotal?: number | null;
+  vatAmount?: number | null;
+  grandTotal?: number | null;
+  currency?: string | null;
+  notes?: string | null;
+  tariffId?: string | null;
   paymentPlan?: any;
   channel?: string | null;
   campaignId?: string | null;
@@ -135,12 +182,241 @@ export type TreatmentPlan = {
   createdAt: string;
 };
 
+export type InvoiceItem = {
+  id: string;
+  invoiceId: string;
+  serviceId?: string | null;
+  tariffItemId?: string | null;
+  code?: string | null;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  vatRate: number;
+  vatAmount: number;
+  discount: number;
+  total: number;
+  currency: string;
+};
+
 export type Invoice = {
   id: string;
   planId: string;
+  invoiceNo?: string | null;
+  invoiceDate?: string | null;
+  invoiceType?: string | null;
   amount: number;
   paidAmount: number;
+  subtotal?: number | null;
+  vatAmount?: number | null;
+  discount?: number | null;
+  grandTotal?: number | null;
+  currency?: string | null;
+  exchangeRate?: number | null;
+  description?: string | null;
   status: InvoiceStatus;
   dueDate?: string | null;
   paidAt?: string | null;
+  items?: InvoiceItem[];
+};
+
+export type Tariff = {
+  id: string;
+  name: string;
+  year?: number | null;
+  type: 'TDB' | 'CUSTOM';
+  sourceKey?: string | null;
+  effectiveDate?: string | null;
+  isActive: boolean;
+  items?: TariffItem[];
+};
+
+export type TariffItem = {
+  id: string;
+  tariffId: string;
+  code: string;
+  name: string;
+  categoryNo?: number | null;
+  categoryName?: string | null;
+  priceExclVat: number;
+  priceInclVat: number;
+  vatRate: number;
+  isActive: boolean;
+};
+
+export type MessagingChannelType = 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM';
+export type ConversationStatus = 'OPEN' | 'PENDING' | 'CLOSED';
+export type MessageStatus = 'RECEIVED' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+export type MessageDirection = 'INBOUND' | 'OUTBOUND';
+
+export type ContactIdentity = {
+  id: string;
+  contactId: string;
+  channelType: MessagingChannelType;
+  externalUserId: string;
+  profileName?: string | null;
+  username?: string | null;
+  avatarUrl?: string | null;
+  lastSeenAt?: string | null;
+};
+
+export type Contact = {
+  id: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  notes?: string | null;
+  leadId?: string | null;
+  patientId?: string | null;
+  identities?: ContactIdentity[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type MessagingChannel = {
+  id: string;
+  type: MessagingChannelType;
+  name: string;
+  externalId: string;
+  phoneNumber?: string | null;
+  integrationId?: string | null;
+  defaultCampaignId?: string | null;
+  autoCreateLead: boolean;
+  isActive: boolean;
+  integration?: { id: string; name: string; type: string; isActive?: boolean } | null;
+  defaultCampaign?: { id: string; name: string } | null;
+  _count?: { conversations: number };
+  createdAt?: string;
+};
+
+export type Conversation = {
+  id: string;
+  channelId: string;
+  channel: Pick<MessagingChannel, 'id' | 'type' | 'name' | 'externalId' | 'phoneNumber' | 'isActive' | 'autoCreateLead'>;
+  contactId: string;
+  contact: Contact;
+  externalThreadId: string;
+  status: ConversationStatus;
+  assignedToId?: string | null;
+  assignedTo?: { id: string; name: string; role: UserRole } | null;
+  leadId?: string | null;
+  lead?: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    source?: string | null;
+    status: LeadStatus;
+    campaignId?: string | null;
+  } | null;
+  patientId?: string | null;
+  patient?: Pick<Patient, 'id' | 'hastaNo' | 'name' | 'surname' | 'phone' | 'tc'> | null;
+  lastMessageAt?: string | null;
+  lastMessagePreview?: string | null;
+  unreadCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatMessage = {
+  id: string;
+  conversationId: string;
+  externalId?: string | null;
+  direction: MessageDirection;
+  channelType: MessagingChannelType;
+  kind: string;
+  body?: string | null;
+  mediaUrl?: string | null;
+  status: MessageStatus;
+  error?: string | null;
+  sentById?: string | null;
+  sentAt: string;
+  createdAt: string;
+};
+
+export type MessagingContext = {
+  conversation: {
+    id: string;
+    status: ConversationStatus;
+    unreadCount: number;
+    lastMessageAt?: string | null;
+    lastMessagePreview?: string | null;
+    externalThreadId: string;
+    channel: MessagingChannel;
+    assignedTo?: { id: string; name: string; role: UserRole } | null;
+  };
+  contact: Contact;
+  lead: (Lead & {
+    appointments?: Appointment[];
+    visits?: Visit[];
+    notes?: { id: string; content: string; createdAt: string; createdBy?: { id: string; name: string } | null }[];
+    statusHistory?: { id: string; fromStatus?: string | null; toStatus: string; note?: string | null; createdAt: string }[];
+  }) | null;
+  patient: (Patient & {
+    appointments?: Appointment[];
+    visits?: Visit[];
+    treatmentPlans?: TreatmentPlan[];
+    medicalRecord?: { allergies?: string | null; chronicDiseases?: string | null; medications?: string | null; notes?: string | null } | null;
+  }) | null;
+};
+
+export type MessagingDiagnosticCheck = {
+  key: string;
+  label: string;
+  ok: boolean;
+  level: 'error' | 'warning' | 'info';
+  detail?: string;
+};
+
+export type MessagingDiagnostics = {
+  enabled: boolean;
+  app: {
+    configured: boolean;
+    appId?: string;
+    callbackUrl: string;
+    verifyTokenConfigured?: boolean;
+    verifyTokenIsDefault?: boolean;
+  };
+  checks: MessagingDiagnosticCheck[];
+  integrations: {
+    id: string;
+    name: string;
+    type: string;
+    isActive: boolean;
+    lastEventAt?: string | null;
+    lastError?: string | null;
+  }[];
+  channels: {
+    id: string;
+    name: string;
+    type: MessagingChannelType;
+    externalId: string;
+    isActive: boolean;
+    integrationId?: string | null;
+    integrationName?: string | null;
+    conversations: number;
+  }[];
+  appSubscriptions: {
+    object?: string;
+    callbackUrl?: string;
+    active?: boolean;
+    fields: string[];
+  }[];
+  inboundEvents: {
+    id: string;
+    type: string;
+    status: string;
+    error?: string | null;
+    createdAt: string;
+    externalId?: string | null;
+  }[];
+  lastInbound: { sentAt: string; channelType: MessagingChannelType } | null;
+};
+
+export type MessagingSubscriptionRefresh = {
+  ok: boolean;
+  app: {
+    callbackUrl: string;
+    subscriptions: { object: string; ok: boolean; fields?: string; error?: string }[];
+  };
+  actions: { key: string; label: string; ok: boolean; detail?: string }[];
+  warnings: string[];
 };

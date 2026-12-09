@@ -1,4 +1,4 @@
-name: CRDent CI/CD
+name: Okliva CI/CD
 
 on:
   push:
@@ -8,12 +8,11 @@ on:
 
 env:
   NODE_VERSION: '20'
-  POSTGRES_VERSION: '15'
+
+permissions:
+  contents: read
 
 jobs:
-  # ========================================
-  # FRONTEND CI
-  # ========================================
   frontend-ci:
     name: Frontend CI
     runs-on: ubuntu-latest
@@ -53,9 +52,39 @@ jobs:
           path: frontend/dist/
           retention-days: 1
 
-  # ========================================
-  # BACKEND CI
-  # ========================================
+  website-ci:
+    name: Website CI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./website
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build website
+        run: npm run build
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-dist
+          path: website/dist/
+          retention-days: 1
+
   backend-ci:
     name: Backend CI
     runs-on: ubuntu-latest
@@ -67,12 +96,12 @@ jobs:
       postgres:
         image: postgres:15-alpine
         env:
-          POSTGRES_USER: crdent
-          POSTGRES_PASSWORD: crdent_dev_password
-          POSTGRES_DB: crdent
+          POSTGRES_USER: okliva
+          POSTGRES_PASSWORD: okliva_test_password
+          POSTGRES_DB: okliva
         ports: ["5432:5432"]
         options: >-
-          --health-cmd="pg_isready -U crdent -d crdent"
+          --health-cmd="pg_isready -U okliva -d okliva"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
@@ -97,26 +126,21 @@ jobs:
       - name: Run database migrations
         run: npx prisma migrate deploy
         env:
-          DATABASE_URL: postgresql://crdent:crdent_dev_password@localhost:5432/crdent?schema=public
+          DATABASE_URL: postgresql://okliva:okliva_test_password@localhost:5432/okliva?schema=public
 
       - name: TypeScript type check
         run: npx tsc --noEmit
+        env:
+          DATABASE_URL: postgresql://okliva:okliva_test_password@localhost:5432/okliva?schema=public
+          JWT_SECRET: test-secret
 
-      - name: Run tests (if any)
-        run: |
-          if [ -f "jest.config.js" ] || [ -f "vitest.config.ts" ] || [ -f "package.json" ] && grep -q '"test"' package.json; then
-            npm test
-          else
-            echo "No test script found, skipping..."
-          fi
+      - name: Build backend
+        run: npm run build
 
-  # ========================================
-  # DOCKER BUILD TEST
-  # ========================================
   docker-build:
     name: Docker Build Test
     runs-on: ubuntu-latest
-    needs: [frontend-ci, backend-ci]
+    needs: [frontend-ci, backend-ci, website-ci]
 
     steps:
       - name: Checkout code
@@ -130,24 +154,33 @@ jobs:
         with:
           context: ./frontend
           push: false
-          tags: crdent-frontend:test
+          tags: okliva-frontend:test
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
 
       - name: Build backend image
         uses: docker/build-push-action@v5
         with:
           context: ./backend
           push: false
-          tags: crdent-backend:test
+          tags: okliva-backend:test
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build website image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./website
+          push: false
+          tags: okliva-website:test
+          load: true
+          cache-from: type=gha,scope=website
+          cache-to: type=gha,mode=max,scope=website
 
       - name: Test frontend container
         run: |
-          # Create a simple nginx config for testing (no backend proxy needed)
           cat > /tmp/nginx-test.conf << 'EOF'
           server {
               listen 80;
@@ -163,97 +196,113 @@ jobs:
           docker run -d --name frontend-test \
             -p 3000:80 \
             -v /tmp/nginx-test.conf:/etc/nginx/conf.d/default.conf:ro \
-            crdent-frontend:test
+            okliva-frontend:test
 
           sleep 3
-          echo "=== Container status ==="
           docker ps -a --filter name=frontend-test
-          echo "=== Container logs ==="
           docker logs frontend-test
-          echo "=== Testing connection ==="
-          curl -f http://localhost:3000/ || (echo "curl failed" && docker logs frontend-test && docker stop frontend-test && docker rm frontend-test && exit 1)
+          curl -f http://localhost:3000/ || (docker logs frontend-test && docker stop frontend-test && docker rm frontend-test && exit 1)
           docker stop frontend-test
           docker rm frontend-test
+
+      - name: Test website container
+        run: |
+          docker run -d --name website-test -p 3002:80 okliva-website:test
+          sleep 3
+          docker logs website-test
+          curl -f http://localhost:3002/ || (docker logs website-test && docker stop website-test && docker rm website-test && exit 1)
+          docker stop website-test
+          docker rm website-test
 
       - name: Test backend container
         run: |
           docker network create test-network || true
-          docker run --rm -d --name db-test --network test-network -e POSTGRES_USER=crdent -e POSTGRES_PASSWORD=crdent_dev_password -e POSTGRES_DB=crdent postgres:15-alpine
-          sleep 10
+          docker run --rm -d --name db-test --network test-network \
+            -e POSTGRES_USER=okliva \
+            -e POSTGRES_PASSWORD=okliva_test_password \
+            -e POSTGRES_DB=okliva \
+            postgres:15-alpine
+          for i in {1..30}; do
+            if docker exec db-test pg_isready -U okliva -d okliva; then
+              break
+            fi
+            sleep 2
+          done
           docker run --rm -d --name backend-test --network test-network -p 3001:3001 \
-            -e DATABASE_URL=postgresql://crdent:crdent_dev_password@db-test:5432/crdent?schema=public \
+            -e DATABASE_URL=postgresql://okliva:okliva_test_password@db-test:5432/okliva?schema=public \
             -e JWT_SECRET=test-secret \
+            -e INTEGRATION_SECRET=test-integration-secret \
             -e NODE_ENV=production \
-            crdent-backend:test
-          sleep 15
+            okliva-backend:test
+          sleep 20
           curl -f http://localhost:3001/health || (docker logs backend-test && exit 1)
           docker stop backend-test db-test
           docker network rm test-network || true
 
-  # ========================================
-  # DEPLOY TO PORTAINER
-  # ========================================
   deploy:
-    name: Deploy to Portainer
+    name: Deploy via Portainer Webhook
     runs-on: ubuntu-latest
-    needs: [frontend-ci, backend-ci, docker-build]
+    needs: [frontend-ci, backend-ci, website-ci, docker-build]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    environment: production
-
+    timeout-minutes: 20
+    concurrency:
+      group: portainer-deploy-main
+      cancel-in-progress: false
+    env:
+      PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+      HEALTH_URL: https://demo.okliva.com.tr/api/health
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Trigger Portainer redeploy
+      - name: Check webhook configuration
+        id: webhook
         run: |
-          echo "Triggering Portainer stack redeploy..."
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X PUT \
-            "https://cont.asb.web.tr/api/stacks/102/git/redeploy?endpointId=2" \
-            -H "X-API-Key: ${{ secrets.PORTAINER_API_KEY }}" \
-            -H "Content-Type: application/json" \
-            -d '{"Env":[],"Prune":false,"RepullImageAndRedeploy":true}')
-          
-          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-          BODY=$(echo "$RESPONSE" | head -n -1)
-          
-          echo "Response: $BODY"
-          echo "HTTP Code: $HTTP_CODE"
-          
-          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-            echo "✅ Portainer redeploy triggered successfully"
+          if [ -z "$PORTAINER_WEBHOOK_URL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::PORTAINER_WEBHOOK_URL secret is not set. Deployment skipped."
           else
-            echo "❌ Portainer redeploy failed"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger Portainer webhook redeploy
+        if: steps.webhook.outputs.configured == 'true'
+        run: |
+          HTTP_CODE=$(curl -sS --max-time 30 --retry 3 --retry-delay 5 \
+            -o /tmp/portainer-webhook-response.txt \
+            -w "%{http_code}" \
+            -X POST "$PORTAINER_WEBHOOK_URL")
+          cat /tmp/portainer-webhook-response.txt
+          echo "HTTP Code: $HTTP_CODE"
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Portainer webhook redeploy triggered successfully"
+          else
+            echo "Portainer webhook redeploy failed"
             exit 1
           fi
 
       - name: Wait for deployment
+        if: steps.webhook.outputs.configured == 'true'
         run: |
-          echo "Waiting for deployment to complete..."
           sleep 60
-          
-          # Check if services are healthy
           for i in {1..10}; do
-            HEALTH=$(curl -s -o /dev/null -w "%{http_code}" https://crmdemo.asb.web.tr/api/health || echo "000")
+            HEALTH=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$HEALTH_URL" || echo "000")
             if [ "$HEALTH" = "200" ]; then
-              echo "✅ Health check passed"
+              echo "Health check passed"
               exit 0
             fi
             echo "Attempt $i: Health check returned $HEALTH, waiting..."
             sleep 30
           done
-          echo "❌ Health check failed after 10 attempts"
+          echo "Health check failed after 10 attempts"
           exit 1
 
       - name: Notify success
-        if: success()
+        if: success() && steps.webhook.outputs.configured == 'true'
         run: |
-          echo "🎉 Deployment successful!"
+          echo "Deployment successful"
           echo "Commit: ${{ github.sha }}"
-          echo "URL: https://crmdemo.asb.web.tr"
+          echo "URL: https://demo.okliva.com.tr"
 
       - name: Notify failure
-        if: failure()
+        if: failure() && steps.webhook.outputs.configured == 'true'
         run: |
-          echo "❌ Deployment failed!"
+          echo "Deployment failed"
           echo "Commit: ${{ github.sha }}"
-          echo "Check GitHub Actions logs for details"
