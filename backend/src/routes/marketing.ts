@@ -90,6 +90,17 @@ const referenceSchema = z.object({
   sortOrder: z.coerce.number().int().optional(),
 });
 
+const testimonialSchema = z.object({
+  name: z.string().trim().min(2),
+  title: z.string().trim().optional().nullable(),
+  clinic: z.string().trim().optional().nullable(),
+  content: z.string().trim().min(10),
+  rating: z.coerce.number().int().min(1).max(5).optional(),
+  avatarUrl: z.string().trim().optional().nullable(),
+  reviewedAt: z.coerce.date().optional(),
+  isPublished: z.boolean().optional(),
+});
+
 async function ensureUniqueSlug(base: string, excludeId?: string) {
   const cleanBase = slugify(base) || 'icerik';
   let candidate = cleanBase;
@@ -202,6 +213,17 @@ publicRouter.get(
     const items = await prisma.reference.findMany({
       where: { isPublished: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+    res.json({ success: true, data: items });
+  })
+);
+
+publicRouter.get(
+  '/testimonials',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const items = await prisma.testimonial.findMany({
+      where: { isPublished: true },
+      orderBy: [{ reviewedAt: 'desc' }, { createdAt: 'desc' }],
     });
     res.json({ success: true, data: items });
   })
@@ -541,6 +563,95 @@ adminRouter.delete(
       entityId: existing.id,
       statusCode: 200,
       description: `Referans silindi: ${existing.name}`,
+    });
+    res.json({ success: true, data: { deleted: true } });
+  })
+);
+
+// ---------- Admin: testimonials ----------
+
+adminRouter.get(
+  '/testimonials',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const items = await prisma.testimonial.findMany({
+      orderBy: [{ reviewedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+    res.json({ success: true, data: items });
+  })
+);
+
+adminRouter.post(
+  '/testimonials',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const data = testimonialSchema.parse(req.body);
+    const testimonial = await prisma.testimonial.create({
+      data: {
+        name: data.name,
+        title: data.title || null,
+        clinic: data.clinic || null,
+        content: data.content,
+        rating: data.rating ?? 5,
+        avatarUrl: normalizeUrl(data.avatarUrl),
+        reviewedAt: data.reviewedAt || new Date(),
+        isPublished: data.isPublished ?? true,
+      },
+    });
+    await recordAudit({
+      ...auditInput(req),
+      action: 'TESTIMONIAL_CREATE',
+      entity: 'testimonial',
+      entityId: testimonial.id,
+      statusCode: 201,
+      description: `Deneyim eklendi: ${testimonial.name}`,
+    });
+    res.status(201).json({ success: true, data: testimonial });
+  })
+);
+
+adminRouter.put(
+  '/testimonials/:id',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await prisma.testimonial.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ success: false, message: 'Deneyim bulunamadı' });
+    const data = testimonialSchema.partial().parse(req.body);
+    const testimonial = await prisma.testimonial.update({
+      where: { id: existing.id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.title !== undefined ? { title: data.title || null } : {}),
+        ...(data.clinic !== undefined ? { clinic: data.clinic || null } : {}),
+        ...(data.content !== undefined ? { content: data.content } : {}),
+        ...(data.rating !== undefined ? { rating: data.rating } : {}),
+        ...(data.avatarUrl !== undefined ? { avatarUrl: normalizeUrl(data.avatarUrl) } : {}),
+        ...(data.reviewedAt !== undefined ? { reviewedAt: data.reviewedAt } : {}),
+        ...(data.isPublished !== undefined ? { isPublished: data.isPublished } : {}),
+      },
+    });
+    await recordAudit({
+      ...auditInput(req),
+      action: 'TESTIMONIAL_UPDATE',
+      entity: 'testimonial',
+      entityId: testimonial.id,
+      statusCode: 200,
+      description: `Deneyim güncellendi: ${testimonial.name}`,
+    });
+    res.json({ success: true, data: testimonial });
+  })
+);
+
+adminRouter.delete(
+  '/testimonials/:id',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await prisma.testimonial.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ success: false, message: 'Deneyim bulunamadı' });
+    await prisma.testimonial.delete({ where: { id: existing.id } });
+    await recordAudit({
+      ...auditInput(req),
+      action: 'TESTIMONIAL_DELETE',
+      entity: 'testimonial',
+      entityId: existing.id,
+      statusCode: 200,
+      description: `Deneyim silindi: ${existing.name}`,
     });
     res.json({ success: true, data: { deleted: true } });
   })

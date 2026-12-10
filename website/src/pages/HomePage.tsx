@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import SiteLayout from '../components/SiteLayout';
 import ReferenceCard from '../components/ReferenceCard';
+import TestimonialsShowcase from '../components/TestimonialsShowcase';
 import { publicApi } from '../lib/api';
 import { formatDate } from '../lib/format';
 
@@ -116,6 +117,7 @@ export default function HomePage() {
   const [aiIndex, setAiIndex] = useState(0);
 
   const referencesQuery = useQuery({ queryKey: ['public-references'], queryFn: publicApi.references });
+  const testimonialsQuery = useQuery({ queryKey: ['public-testimonials'], queryFn: publicApi.testimonials });
   const blogQuery = useQuery({ queryKey: ['public-blog', 'home'], queryFn: () => publicApi.blog({ pageSize: 3 }) });
 
   useEffect(() => {
@@ -137,6 +139,7 @@ export default function HomePage() {
   }, []);
 
   const references = referencesQuery.data ?? [];
+  const testimonials = testimonialsQuery.data ?? [];
   const posts = blogQuery.data?.data ?? [];
 
   return (
@@ -415,36 +418,51 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section id="referanslar" className="mx-auto max-w-6xl scroll-mt-24 px-6 pb-24">
+      <section id="deneyimler" className="mx-auto max-w-6xl scroll-mt-24 px-6 pb-24">
         <div className="text-center">
-          <span className="text-sm font-semibold tracking-widest text-accent">REFERANSLAR</span>
+          <span className="text-sm font-semibold tracking-widest text-accent">DENEYİMLER</span>
           <h2 className="mt-4 text-4xl font-bold md:text-5xl">
             Kliniklerin <span className="text-gradient">Okliva deneyimi</span>
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-muted-foreground">
-            Okliva’yı kullanan kliniklerin deneyimlerini keşfedin.
+            Okliva’yı kullanan kliniklerin deneyimlerini ve memnuniyetini keşfedin.
           </p>
         </div>
-        <div className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {references.slice(0, 6).map((reference) => (
-            <ReferenceCard key={reference.id} reference={reference} />
-          ))}
-          {references.length === 0 ? (
-            <div className="col-span-full rounded-2xl glass p-8 text-center text-sm text-muted-foreground">
-              Referanslar yönetim panelinden eklendikçe burada listelenir.
+        <div className="mt-10">
+          <TestimonialsShowcase testimonials={testimonials} loading={testimonialsQuery.isLoading} />
+        </div>
+
+        <div id="referanslar" className="mt-16 scroll-mt-24 border-t border-border pt-12">
+          <div className="text-center">
+            <span className="text-sm font-semibold tracking-widest text-accent">REFERANSLAR</span>
+            <h3 className="mt-4 text-3xl font-bold md:text-4xl">
+              Bize güvenen <span className="text-gradient">klinikler</span>
+            </h3>
+            <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground">
+              Okliva’yı tercih eden kliniklerden bazıları.
+            </p>
+          </div>
+          <div className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {references.slice(0, 6).map((reference) => (
+              <ReferenceCard key={reference.id} reference={reference} />
+            ))}
+            {references.length === 0 ? (
+              <div className="col-span-full rounded-2xl glass p-8 text-center text-sm text-muted-foreground">
+                Referanslar yönetim panelinden eklendikçe burada listelenir.
+              </div>
+            ) : null}
+          </div>
+          {references.length > 0 ? (
+            <div className="mt-8 text-center">
+              <Link
+                to="/referanslar"
+                className="inline-flex items-center gap-2 rounded-full glass px-6 py-3 text-sm font-semibold"
+              >
+                Tüm referanslar <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
           ) : null}
         </div>
-        {references.length > 0 ? (
-          <div className="mt-8 text-center">
-            <Link
-              to="/referanslar"
-              className="inline-flex items-center gap-2 rounded-full glass px-6 py-3 text-sm font-semibold"
-            >
-              Tüm referanslar <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-        ) : null}
       </section>
 
       <section id="blog" className="mx-auto max-w-6xl scroll-mt-24 px-6 pb-24">

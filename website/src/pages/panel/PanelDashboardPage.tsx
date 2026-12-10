@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Bot, FileText, Plus, Quote, Sparkles } from 'lucide-react';
+import { ArrowRight, Bot, FileText, Plus, Quote, Sparkles, Star } from 'lucide-react';
 import { contentApi } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDate } from '../../lib/format';
@@ -114,6 +114,9 @@ export default function PanelDashboardPage() {
             <div className="mt-4 flex flex-col gap-2 text-sm">
               <Link to="/panel/blog/new" className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 transition hover:border-primary/40 hover:text-primary">
                 <FileText className="h-4 w-4" /> Blog yazısı oluştur
+              </Link>
+              <Link to="/panel/deneyimler" className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 transition hover:border-primary/40 hover:text-primary">
+                <Star className="h-4 w-4" /> Deneyim ekle
               </Link>
               <Link to="/panel/referanslar" className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 transition hover:border-primary/40 hover:text-primary">
                 <Quote className="h-4 w-4" /> Referans ekle

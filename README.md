@@ -153,12 +153,13 @@ Yönetici panelinde **Entegrasyon & Kampanya** ekranını açın.
 4. Form gönderimleri otomatik lead olur; UTM, fbclid, gclid, ttclid, referrer ve landing page kaydedilir.
 5. Formun bağlı olduğu kampanya varsa lead doğrudan o kampanyaya yazılır.
 
-## Web sitesi, blog ve referanslar
+## Web sitesi, blog, deneyimler ve referanslar
 
 - Pazarlama sitesi `website/` klasöründedir; üretimde `okliva.com.tr` alan adına bağlanır.
-- Genel API'ler: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/references`.
+- Genel API'ler: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/testimonials`, `GET /api/public/references`.
 - İçerik paneli: `https://okliva.com.tr/panel` (yalnızca `ADMIN` rolü; `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki hesaplar).
-- Panelden blog yazıları (taslak/yayında), toplu Markdown yükleme, referanslar ve SEO alanları yönetilir.
+- Panelden blog yazıları (taslak/yayında), toplu Markdown yükleme, hasta/klinik deneyimleri (puan ve yorum), referanslar ve SEO alanları yönetilir.
+- Deneyimler Google yorumlarına benzer yıldız puanıyla gösterilir; ana sayfada deneyimlerin altında referanslar listelenir.
 - Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad ve açıklama opsiyoneldir.
 - **AI Studio** (`/panel/ai`) ve yazı editöründeki "AI ile Oluştur" özelliği Gemini API kullanır; blog, sosyal medya ve genel metin üretebilir.
 - AI üretimi için backend ortamına `GEMINI_API_KEY` ekleyin. Anahtar yoksa panel AI çağrılarında 503 döner, diğer özellikler çalışmaya devam eder.

@@ -8,6 +8,7 @@ import type {
   BlogPost,
   BlogPostSummary,
   Reference,
+  Testimonial,
 } from '../types';
 
 const TOKEN_KEY = 'okliva_website_token';
@@ -70,6 +71,21 @@ export const publicApi = {
     const response = await api.get<ApiListResponse<Reference>>('/public/references');
     return response.data.data;
   },
+  testimonials: async () => {
+    const response = await api.get<ApiListResponse<Testimonial>>('/public/testimonials');
+    return response.data.data;
+  },
+};
+
+export type TestimonialPayload = {
+  name?: string;
+  title?: string | null;
+  clinic?: string | null;
+  content?: string;
+  rating?: number;
+  avatarUrl?: string | null;
+  reviewedAt?: string;
+  isPublished?: boolean;
 };
 
 export type BlogPayload = {
@@ -124,6 +140,21 @@ export const contentApi = {
   },
   referenceDelete: async (id: string) => {
     await api.delete(`/content/references/${id}`);
+  },
+  testimonials: async () => {
+    const response = await api.get<ApiListResponse<Testimonial>>('/content/testimonials');
+    return response.data.data;
+  },
+  testimonialCreate: async (payload: TestimonialPayload & { name: string; content: string }) => {
+    const response = await api.post<ApiResponse<Testimonial>>('/content/testimonials', payload);
+    return response.data.data;
+  },
+  testimonialUpdate: async (id: string, payload: TestimonialPayload) => {
+    const response = await api.put<ApiResponse<Testimonial>>(`/content/testimonials/${id}`, payload);
+    return response.data.data;
+  },
+  testimonialDelete: async (id: string) => {
+    await api.delete(`/content/testimonials/${id}`);
   },
   aiStatus: async () => {
     const response = await api.get<ApiResponse<{ configured: boolean; model: string }>>('/content/ai/status');

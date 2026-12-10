@@ -243,14 +243,29 @@ model BlogPost {
 
 model Reference {
   id          String   @id @default(uuid())
-  name        String
+  name        String?
   title       String?
   company     String?
-  quote       String
+  quote       String?
+  url         String?
   imageUrl    String?
   rating      Int      @default(5)
   isPublished Boolean  @default(true)
   sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Testimonial {
+  id          String   @id @default(uuid())
+  name        String
+  title       String?
+  clinic      String?
+  content     String
+  rating      Int      @default(5)
+  avatarUrl   String?
+  reviewedAt  DateTime @default(now())
+  isPublished Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
@@ -271,12 +286,13 @@ Meta App ID, App Secret, WhatsApp Phone Number ID, WABA ID bilgileri `.env` dosy
 ## Website ve İçerik Yönetimi
 
 - Pazarlama sitesi `website/` klasöründedir; `okliva.com.tr` üzerinde yayınlanır ve `/api` isteklerini backend'e proxy'ler.
-- Genel API: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/references`.
-- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, toplu blog (`POST /api/content/blog/bulk`), referans CRUD, `GET /ai/status`, `POST /ai/generate`.
-- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/bulk`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/referanslar`, `/panel/ai`.
+- Genel API: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/testimonials`, `GET /api/public/references`.
+- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, toplu blog (`POST /api/content/blog/bulk`), deneyim CRUD, referans CRUD, `GET /ai/status`, `POST /ai/generate`.
+- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/bulk`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/deneyimler`, `/panel/referanslar`, `/panel/ai`.
 - AI içerik üretimi Gemini REST API ile yapılır; `GEMINI_API_KEY` ve `GEMINI_MODEL` (varsayılan `gemini-2.5-flash`) ortam değişkenleri kullanılır. Anahtar yoksa AI endpointleri 503 döner.
 - Panel girişi CRM kullanıcı tablosunu kullanır (`POST /api/auth/login`, `scope=panel`); yalnızca ADMIN hesapları kabul edilir. `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki e-postalar panele girebilir (demo: `panel@okliva.com.tr`).
 - Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad/açıklama opsiyoneldir.
+- Deneyimler Google yorumlarına benzer 1–5 yıldız puanı, ad, ünvan/klinik, tarih ve yorum metniyle gösterilir; ana sayfada deneyimlerin altında referanslar yer alır.
 - Demo hesapları yalnızca `DEMO_MODE_ENABLED=true` iken giriş ekranında gösterilir; ortak şifre `DEMO_LOGIN_PASSWORD` (varsayılan `123456`). Müşteri kurulumlarında demo modu kapalıdır.
 
 ## Dosya Yapısı

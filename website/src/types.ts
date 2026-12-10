@@ -35,6 +35,20 @@ export type Reference = {
   updatedAt: string;
 };
 
+export type Testimonial = {
+  id: string;
+  name: string;
+  title: string | null;
+  clinic: string | null;
+  content: string;
+  rating: number;
+  avatarUrl: string | null;
+  reviewedAt: string;
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Pagination = {
   page: number;
   pageSize: number;
