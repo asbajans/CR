@@ -3,10 +3,13 @@ import type {
   AdminUser,
   AiGenerateInput,
   AiGenerateResult,
+  AiStatus,
   ApiListResponse,
   ApiResponse,
+  BlogAutomation,
   BlogPost,
   BlogPostSummary,
+  BlogTopic,
   Reference,
   Testimonial,
 } from '../types';
@@ -88,6 +91,11 @@ export type TestimonialPayload = {
   isPublished?: boolean;
 };
 
+export type BlogAutomationPayload = {
+  enabled?: boolean;
+  intervalDays?: number;
+};
+
 export type BlogPayload = {
   title?: string;
   slug?: string;
@@ -156,8 +164,37 @@ export const contentApi = {
   testimonialDelete: async (id: string) => {
     await api.delete(`/content/testimonials/${id}`);
   },
+  blogAutomation: async () => {
+    const response = await api.get<ApiResponse<BlogAutomation>>('/content/blog/automation');
+    return response.data.data;
+  },
+  blogAutomationUpdate: async (payload: BlogAutomationPayload) => {
+    const response = await api.put<ApiResponse<BlogAutomation>>('/content/blog/automation', payload);
+    return response.data.data;
+  },
+  blogTopics: async () => {
+    const response = await api.get<ApiListResponse<BlogTopic>>('/content/blog/topics');
+    return response.data.data;
+  },
+  blogTopicAdd: async (topics: string[]) => {
+    const response = await api.post<ApiResponse<{ added: number }>>('/content/blog/topics', {
+      topics: topics.map((topic) => ({ topic })),
+    });
+    return response.data.data;
+  },
+  blogTopicDelete: async (id: string) => {
+    await api.delete(`/content/blog/topics/${id}`);
+  },
+  blogTopicGenerate: async (id: string) => {
+    const response = await api.post<ApiResponse<{ status: string }>>(`/content/blog/topics/${id}/generate`);
+    return response.data.data;
+  },
+  blogTick: async () => {
+    const response = await api.post<ApiResponse<{ status: string }>>('/content/blog/tick');
+    return response.data.data;
+  },
   aiStatus: async () => {
-    const response = await api.get<ApiResponse<{ configured: boolean; model: string }>>('/content/ai/status');
+    const response = await api.get<ApiResponse<AiStatus>>('/content/ai/status');
     return response.data.data;
   },
   aiGenerate: async (payload: AiGenerateInput) => {

@@ -86,7 +86,7 @@ Bu üç değişken doluysa ve veritabanında kullanıcı yoksa ilk açılışta 
 - `POSTGRES_PASSWORD`: Docker Compose veritabanı şifresi.
 - `CORS_ORIGIN`: `https://demo.okliva.com.tr,https://okliva.com.tr` (virgülle ayrılmış).
 - `PUBLIC_APP_URL`: `https://demo.okliva.com.tr`, `PUBLIC_SITE_URL`: `https://okliva.com.tr`.
-- `GEMINI_API_KEY` ve `GEMINI_MODEL` (varsayılan `gemini-2.5-flash`): panelden AI içerik üretimi için.
+- `OPENROUTER_API_KEY`: panelden AI içerik üretimi için. `OPENROUTER_MODEL` (varsayılan `google/gemini-3.8-flash`) ve `OPENROUTER_FALLBACK_MODEL` (varsayılan `openai/gpt-4o-mini`) ile model seçilir.
 - `META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_PAGE_ACCESS_TOKEN`.
 - `META_GRAPH_API_VERSION` (varsayılan `v26.0`), `META_PAGE_ID`, `META_AD_ACCOUNT_ID`, `META_SYNC_INTERVAL_MINUTES`.
 - OAuth otomatik kurulumu için `META_OAUTH_REDIRECT_URI` ve gerekirse `META_OAUTH_SCOPES`.
@@ -159,10 +159,12 @@ Yönetici panelinde **Entegrasyon & Kampanya** ekranını açın.
 - Genel API'ler: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/testimonials`, `GET /api/public/references`.
 - İçerik paneli: `https://okliva.com.tr/panel` (yalnızca `ADMIN` rolü; `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki hesaplar).
 - Panelden blog yazıları (taslak/yayında), toplu Markdown yükleme, hasta/klinik deneyimleri (puan ve yorum), referanslar ve SEO alanları yönetilir.
+- `/panel/blog` AI blog editörüdür: konu kuyruğu, otomatik yayın aralığı, “şimdi üret” ve yayın durumu değiştirme içerir. Otomasyon açıkken kuyruktaki sıradaki konu seçilen aralıkta AI ile üretilip yayınlanır.
+- AI blog API'leri: `GET/PUT /api/content/blog/automation`, `GET/POST /api/content/blog/topics`, `DELETE /api/content/blog/topics/:id`, `POST /api/content/blog/topics/:id/generate`, `POST /api/content/blog/tick`.
 - Deneyimler Google yorumlarına benzer yıldız puanıyla gösterilir; ana sayfada deneyimlerin altında referanslar listelenir.
 - Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad ve açıklama opsiyoneldir.
-- **AI Studio** (`/panel/ai`) ve yazı editöründeki "AI ile Oluştur" özelliği Gemini API kullanır; blog, sosyal medya ve genel metin üretebilir.
-- AI üretimi için backend ortamına `GEMINI_API_KEY` ekleyin. Anahtar yoksa panel AI çağrılarında 503 döner, diğer özellikler çalışmaya devam eder.
+- **AI Studio** (`/panel/ai`) ve yazı editöründeki "AI ile Oluştur" özelliği OpenRouter kullanır; blog, sosyal medya ve genel metin üretebilir.
+- AI üretimi için backend ortamına `OPENROUTER_API_KEY` ekleyin. Anahtar yoksa panel AI çağrılarında 503 döner, diğer özellikler çalışmaya devam eder.
 
 ## Kampanya takibi
 
@@ -199,8 +201,9 @@ INTEGRATION_SECRET=baska-uzun-rastgele-anahtar
 CORS_ORIGIN=https://demo.okliva.com.tr,https://okliva.com.tr
 PUBLIC_APP_URL=https://demo.okliva.com.tr
 PUBLIC_SITE_URL=https://okliva.com.tr
-GEMINI_API_KEY=gemini-api-anahtari
-GEMINI_MODEL=gemini-2.5-flash
+OPENROUTER_API_KEY=openrouter-api-anahtari
+OPENROUTER_MODEL=google/gemini-3.8-flash
+OPENROUTER_FALLBACK_MODEL=openai/gpt-4o-mini
 META_VERIFY_TOKEN=meta-dogrulama-anahtari
 ```
 

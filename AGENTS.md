@@ -287,9 +287,10 @@ Meta App ID, App Secret, WhatsApp Phone Number ID, WABA ID bilgileri `.env` dosy
 
 - Pazarlama sitesi `website/` klasöründedir; `okliva.com.tr` üzerinde yayınlanır ve `/api` isteklerini backend'e proxy'ler.
 - Genel API: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/testimonials`, `GET /api/public/references`.
-- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, toplu blog (`POST /api/content/blog/bulk`), deneyim CRUD, referans CRUD, `GET /ai/status`, `POST /ai/generate`.
-- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/bulk`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/deneyimler`, `/panel/referanslar`, `/panel/ai`.
-- AI içerik üretimi Gemini REST API ile yapılır; `GEMINI_API_KEY` ve `GEMINI_MODEL` (varsayılan `gemini-2.5-flash`) ortam değişkenleri kullanılır. Anahtar yoksa AI endpointleri 503 döner.
+- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, toplu blog (`POST /api/content/blog/bulk`), AI blog editörü (konu kuyruğu, otomasyon, `tick`), deneyim CRUD, referans CRUD, `GET /ai/status`, `POST /ai/generate`.
+- İçerik paneli rotaları: `/panel` (özet), `/panel/blog` (AI blog editörü), `/panel/blog/bulk`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/deneyimler`, `/panel/referanslar`, `/panel/ai`.
+- AI içerik üretimi OpenRouter üzerinden yapılır; `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (varsayılan `google/gemini-3.8-flash`) ve `OPENROUTER_FALLBACK_MODEL` (varsayılan `openai/gpt-4o-mini`) ortam değişkenleri kullanılır. Anahtar yoksa AI endpointleri 503 döner.
+- AI blog editörü `/panel/blog` sayfasındadır: konu kuyruğu (satır satır), otomatik yayın aralığı, “şimdi üret”, yayın durumu değiştirme. Arka plan zamanlayıcısı `BLOG_AUTOMATION_INTERVAL_SECONDS` (varsayılan 60 sn) ile çalışır; otomasyon açıkken sıradaki konu aralık dolunca AI ile üretilip yayınlanır.
 - Panel girişi CRM kullanıcı tablosunu kullanır (`POST /api/auth/login`, `scope=panel`); yalnızca ADMIN hesapları kabul edilir. `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki e-postalar panele girebilir (demo: `panel@okliva.com.tr`).
 - Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad/açıklama opsiyoneldir.
 - Deneyimler Google yorumlarına benzer 1–5 yıldız puanı, ad, ünvan/klinik, tarih ve yorum metniyle gösterilir; ana sayfada deneyimlerin altında referanslar yer alır.
@@ -402,5 +403,5 @@ okliva-crm/
 - Tıbbi kayıtlar sadece Doktor ve Yönetici tarafından görülebilir
 - HBYS (Sağlık Bakanlığı) entegrasyonu YOK, sadece sistem akışı örneği olarak kullanıldı
 - Meta API bilgileri (App ID, Secret, Phone Number ID, WABA ID) sen panele gireceksin
-- Website içerik paneli `okliva.com.tr/panel` altındadır; `PANEL_ADMIN_EMAILS` ile yetkili ADMIN hesapları sınırlandırılır (demo: `panel@okliva.com.tr`, demo admin değil). AI anahtarı `GEMINI_API_KEY` olarak backend ortamına eklenir
+- Website içerik paneli `okliva.com.tr/panel` altındadır; `PANEL_ADMIN_EMAILS` ile yetkili ADMIN hesapları sınırlandırılır (demo: `panel@okliva.com.tr`, demo admin değil). AI anahtarı `OPENROUTER_API_KEY` olarak backend ortamına eklenir
 - AI üretilen içerikler yayın öncesi kontrol edilmelidir; tıbbi tanı/tedavi garantisi üretilmez

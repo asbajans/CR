@@ -100,9 +100,9 @@ export default function PanelDashboardPage() {
                 <p className="mt-3 text-xs text-muted-foreground">Model: {aiStatus.model}</p>
               </>
             ) : (
-              <p className="mt-3 text-sm text-muted-foreground">
-                GEMINI_API_KEY tanımlanmadan AI içerik üretimi kullanılamaz.
-              </p>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  OPENROUTER_API_KEY tanımlanmadan AI içerik üretimi kullanılamaz.
+                </p>
             )}
             <Link to="/panel/ai" className="btn-secondary mt-4 w-full !py-2 text-xs">
               AI Studio <ArrowRight className="h-3.5 w-3.5" />

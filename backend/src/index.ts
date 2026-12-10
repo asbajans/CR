@@ -28,6 +28,7 @@ import messagingRoutes from './routes/messaging';
 import marketingRoutes, { publicMarketingRouter } from './routes/marketing';
 import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
+import { startBlogAutomationJob } from './lib/blogAutomation';
 
 dotenv.config();
 
@@ -114,6 +115,7 @@ async function start() {
   app.listen(PORT, () => {
     console.log(`Okliva Backend running on http://localhost:${PORT}`);
     startMetaLeadSyncJob();
+    startBlogAutomationJob();
   });
 }
 

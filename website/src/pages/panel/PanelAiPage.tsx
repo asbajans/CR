@@ -83,7 +83,7 @@ export default function PanelAiPage() {
 
       {aiStatusQuery.isSuccess && !aiStatus?.configured ? (
         <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          GEMINI_API_KEY tanımlı değil. Sunucu ortam değişkenlerine anahtarı ekleyin.
+          OPENROUTER_API_KEY tanımlı değil. Sunucu ortam değişkenlerine OpenRouter anahtarını ekleyin.
         </div>
       ) : null}
 
@@ -160,7 +160,10 @@ export default function PanelAiPage() {
             {loading ? 'Üretiliyor…' : 'İçerik Üret'}
           </button>
           {aiStatus?.configured ? (
-            <p className="text-center text-xs text-muted-foreground">Model: {aiStatus.model}</p>
+            <p className="text-center text-xs text-muted-foreground">
+              OpenRouter · Model: {aiStatus.model}
+              {aiStatus.fallbackModel ? ` · Yedek: ${aiStatus.fallbackModel}` : ''}
+            </p>
           ) : null}
         </div>
 

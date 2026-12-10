@@ -14,7 +14,7 @@ import { cx } from '../../lib/format';
 
 const navItems: Array<{ to: string; label: string; icon: LucideIcon; end?: boolean }> = [
   { to: '/panel', label: 'Genel Bakış', icon: LayoutDashboard, end: true },
-  { to: '/panel/blog', label: 'Blog Yazıları', icon: FileText },
+  { to: '/panel/blog', label: 'Blog Editörü', icon: FileText },
   { to: '/panel/deneyimler', label: 'Deneyimler', icon: Star },
   { to: '/panel/referanslar', label: 'Referanslar', icon: Quote },
   { to: '/panel/ai', label: 'AI Studio', icon: Sparkles },

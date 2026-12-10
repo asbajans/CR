@@ -4,7 +4,14 @@ import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
-import { generateMarketingContent, isAiConfigured, slugify } from '../lib/ai';
+import { generateMarketingContent, getAiConfig, slugify } from '../lib/ai';
+import {
+  addBlogTopics,
+  generateBlogTopic,
+  getBlogAutomation,
+  tickBlogAutomation,
+  updateBlogAutomation,
+} from '../lib/blogAutomation';
 import { isPanelEmailAllowed } from '../lib/panelAccess';
 
 const publicRouter = Router();
@@ -76,6 +83,23 @@ const blogSchema = z.object({
 
 const bulkBlogSchema = z.object({
   posts: z.array(blogSchema).min(1).max(50),
+});
+
+const blogAutomationSchema = z.object({
+  enabled: z.boolean().optional(),
+  intervalDays: z.coerce.number().int().min(1).max(365).optional(),
+});
+
+const blogTopicsSchema = z.object({
+  topics: z
+    .array(
+      z.object({
+        topic: z.string().trim().min(4).max(200),
+        keywords: z.string().trim().max(400).optional(),
+      })
+    )
+    .min(1)
+    .max(50),
 });
 
 const referenceSchema = z.object({
@@ -281,6 +305,127 @@ adminRouter.get(
       return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
     }
     res.json({ success: true, data: user });
+  })
+);
+
+// ---------- Admin: AI blog editor ----------
+
+adminRouter.get(
+  '/blog/automation',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json({ success: true, data: await getBlogAutomation() });
+  })
+);
+
+adminRouter.put(
+  '/blog/automation',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const data = blogAutomationSchema.parse(req.body);
+    const automation = await updateBlogAutomation(data);
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_AUTOMATION_UPDATE',
+      entity: 'blog',
+      statusCode: 200,
+      description: `Blog otomasyonu güncellendi: ${automation.enabled ? 'açık' : 'kapalı'}, ${automation.intervalDays} gün`,
+    });
+    res.json({ success: true, data: automation });
+  })
+);
+
+adminRouter.get(
+  '/blog/topics',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const topics = await prisma.blogTopic.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+      include: { post: { select: { id: true, slug: true, status: true } } },
+    });
+    res.json({ success: true, data: topics });
+  })
+);
+
+adminRouter.post(
+  '/blog/topics',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const { topics } = blogTopicsSchema.parse(req.body);
+    const added = await addBlogTopics(topics);
+    if (added === 0) {
+      return res.status(400).json({ success: false, message: 'En az 4 karakterlik yeni bir konu girin' });
+    }
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_TOPIC_CREATE',
+      entity: 'blog',
+      statusCode: 201,
+      description: `${added} blog konusu kuyruğa eklendi`,
+    });
+    res.status(201).json({ success: true, data: { added } });
+  })
+);
+
+adminRouter.delete(
+  '/blog/topics/:id',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const topic = await prisma.blogTopic.findUnique({ where: { id: req.params.id } });
+    if (!topic) return res.status(404).json({ success: false, message: 'Konu bulunamadı' });
+    if (topic.status === 'GENERATING') {
+      return res.status(409).json({ success: false, message: 'Üretim sürmekte olan konu silinemez' });
+    }
+    await prisma.blogTopic.delete({ where: { id: topic.id } });
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_TOPIC_DELETE',
+      entity: 'blog',
+      entityId: topic.id,
+      statusCode: 200,
+      description: `Blog konusu silindi: ${topic.topic}`,
+    });
+    res.json({ success: true, data: { deleted: true } });
+  })
+);
+
+adminRouter.post(
+  '/blog/topics/:id/generate',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const topic = await prisma.blogTopic.findUnique({ where: { id: req.params.id } });
+    if (!topic) return res.status(404).json({ success: false, message: 'Konu bulunamadı' });
+    if (topic.status === 'PUBLISHED' || topic.status === 'GENERATING') {
+      return res.status(409).json({ success: false, message: 'Bu konu zaten kullanılıyor' });
+    }
+
+    await prisma.blogTopic.update({
+      where: { id: topic.id },
+      data: { status: 'SCHEDULED', scheduledAt: new Date(), error: null },
+    });
+    void generateBlogTopic(topic.id).catch((error) => {
+      console.error('[blog-editor] manuel üretim hatası:', error);
+    });
+
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_TOPIC_GENERATE',
+      entity: 'blog',
+      entityId: topic.id,
+      statusCode: 200,
+      description: `Blog konusu üretime alındı: ${topic.topic}`,
+    });
+    res.json({ success: true, data: { status: 'scheduled' } });
+  })
+);
+
+adminRouter.post(
+  '/blog/tick',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const result = await tickBlogAutomation();
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_AUTOMATION_TICK',
+      entity: 'blog',
+      statusCode: 200,
+      description: `Blog zamanlayıcısı çalıştırıldı: ${result.status}`,
+    });
+    res.json({ success: true, data: result });
   })
 );
 
@@ -662,9 +807,15 @@ adminRouter.delete(
 adminRouter.get(
   '/ai/status',
   asyncHandler(async (_req: Request, res: Response) => {
+    const ai = getAiConfig();
     res.json({
       success: true,
-      data: { configured: isAiConfigured(), model: process.env.GEMINI_MODEL || 'gemini-2.5-flash' },
+      data: {
+        configured: ai.configured,
+        provider: ai.provider,
+        model: ai.model,
+        fallbackModel: ai.fallbackModel,
+      },
     });
   })
 );

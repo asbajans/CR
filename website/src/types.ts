@@ -49,6 +49,39 @@ export type Testimonial = {
   updatedAt: string;
 };
 
+export type BlogTopicStatus = 'QUEUED' | 'SCHEDULED' | 'GENERATING' | 'PUBLISHED' | 'FAILED';
+
+export type BlogTopic = {
+  id: string;
+  topic: string;
+  keywords: string;
+  status: BlogTopicStatus;
+  postId: string | null;
+  post: { id: string; slug: string; status: 'DRAFT' | 'PUBLISHED' } | null;
+  scheduledAt: string | null;
+  publishedAt: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type BlogAutomation = {
+  id: number;
+  enabled: boolean;
+  intervalDays: number;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AiStatus = {
+  configured: boolean;
+  provider: string;
+  model: string;
+  fallbackModel: string;
+};
+
 export type Pagination = {
   page: number;
   pageSize: number;

@@ -75,8 +75,13 @@ services:
       INITIAL_ADMIN_EMAIL: "${INITIAL_ADMIN_EMAIL:-}"
       INITIAL_ADMIN_PASSWORD: "${INITIAL_ADMIN_PASSWORD:-}"
       BACKUP_DIR: "${BACKUP_DIR:-/app/backups}"
-      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
-      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
+      OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+      OPENROUTER_BASE_URL: "${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}"
+      OPENROUTER_MODEL: "${OPENROUTER_MODEL:-google/gemini-3.8-flash}"
+      OPENROUTER_FALLBACK_MODEL: "${OPENROUTER_FALLBACK_MODEL:-openai/gpt-4o-mini}"
+      OPENROUTER_SITE_URL: "${OPENROUTER_SITE_URL:-https://okliva.com.tr}"
+      OPENROUTER_APP_NAME: "${OPENROUTER_APP_NAME:-Okliva}"
+      BLOG_AUTOMATION_INTERVAL_SECONDS: "${BLOG_AUTOMATION_INTERVAL_SECONDS:-60}"
     volumes:
       - okliva_backups:/app/backups
     depends_on:
