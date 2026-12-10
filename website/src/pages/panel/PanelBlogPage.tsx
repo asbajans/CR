@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ExternalLink, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { apiErrorMessage, contentApi } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 
@@ -44,9 +44,14 @@ export default function PanelBlogPage() {
           <h1 className="text-3xl font-bold">Blog Yazıları</h1>
           <p className="mt-1 text-sm text-muted-foreground">Yazılarınızı oluşturun, düzenleyin ve yayınlayın.</p>
         </div>
-        <Link to="/panel/blog/new" className="btn-primary">
-          <Plus className="h-4 w-4" /> Yeni Yazı
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/panel/blog/bulk" className="btn-secondary">
+            <Upload className="h-4 w-4" /> Toplu Yükle
+          </Link>
+          <Link to="/panel/blog/new" className="btn-primary">
+            <Plus className="h-4 w-4" /> Yeni Yazı
+          </Link>
+        </div>
       </div>
 
       <div className="mt-6 flex flex-col gap-3 rounded-2xl glass p-4 md:flex-row md:items-center">

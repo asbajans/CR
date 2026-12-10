@@ -1,41 +1,64 @@
-import { Quote, Star } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import type { Reference } from '../types';
 
+function referenceLabel(reference: Reference) {
+  if (reference.name) return reference.name;
+  try {
+    return new URL(reference.url || '').hostname.replace(/^www\./, '') || 'Referans';
+  } catch {
+    return 'Referans';
+  }
+}
+
 export default function ReferenceCard({ reference }: { reference: Reference }) {
+  const label = referenceLabel(reference);
+  const details = [reference.title, reference.company].filter(Boolean).join(' · ');
+
+  const body = (
+    <>
+      {reference.imageUrl ? (
+        <img
+          src={reference.imageUrl}
+          alt={label}
+          className="h-16 max-w-[200px] object-contain"
+          loading="lazy"
+        />
+      ) : (
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/15 font-display text-xl font-bold text-primary">
+          {label.slice(0, 1).toUpperCase()}
+        </div>
+      )}
+      {reference.name || details ? (
+        <div className="text-center">
+          {reference.name ? <div className="font-display text-sm font-semibold">{reference.name}</div> : null}
+          {details ? <div className="mt-0.5 text-xs text-muted-foreground">{details}</div> : null}
+        </div>
+      ) : null}
+      {reference.quote ? (
+        <p className="text-center text-sm leading-relaxed text-muted-foreground">“{reference.quote}”</p>
+      ) : null}
+      {reference.url ? (
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+          Siteyi ziyaret et <ExternalLink className="h-3 w-3" />
+        </span>
+      ) : null}
+    </>
+  );
+
   return (
     <article className="flex h-full flex-col rounded-2xl glass p-6 transition hover:-translate-y-1 hover:glow">
-      <Quote className="h-7 w-7 text-primary" />
-      <p className="mt-4 flex-1 text-sm leading-relaxed text-muted-foreground">“{reference.quote}”</p>
-      <div className="mt-5 flex items-center gap-3 border-t border-border pt-4">
-        {reference.imageUrl ? (
-          <img
-            src={reference.imageUrl}
-            alt={reference.name}
-            className="h-11 w-11 rounded-full object-cover"
-            loading="lazy"
-          />
-        ) : (
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/15 font-display text-sm font-bold text-primary">
-            {reference.name.slice(0, 1).toUpperCase()}
-          </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-display text-sm font-semibold">{reference.name}</div>
-          <div className="truncate text-xs text-muted-foreground">
-            {[reference.title, reference.company].filter(Boolean).join(' · ')}
-          </div>
-        </div>
-        <div className="flex shrink-0 gap-0.5">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <Star
-              key={index}
-              className={`h-3.5 w-3.5 ${
-                index < reference.rating ? 'fill-accent text-accent' : 'text-muted-foreground/40'
-              }`}
-            />
-          ))}
-        </div>
-      </div>
+      {reference.url ? (
+        <a
+          href={reference.url}
+          target="_blank"
+          rel="noreferrer"
+          className="flex flex-1 flex-col items-center justify-center gap-3"
+        >
+          {body}
+        </a>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">{body}</div>
+      )}
     </article>
   );
 }

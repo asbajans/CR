@@ -22,10 +22,11 @@ export type BlogPost = BlogPostSummary & {
 
 export type Reference = {
   id: string;
-  name: string;
+  name: string | null;
   title: string | null;
   company: string | null;
-  quote: string;
+  quote: string | null;
+  url: string | null;
   imageUrl: string | null;
   rating: number;
   isPublished: boolean;

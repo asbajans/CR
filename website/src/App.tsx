@@ -9,6 +9,7 @@ import PanelLoginPage from './pages/panel/PanelLoginPage';
 import PanelLayout from './pages/panel/PanelLayout';
 import PanelDashboardPage from './pages/panel/PanelDashboardPage';
 import PanelBlogPage from './pages/panel/PanelBlogPage';
+import PanelBlogBulkPage from './pages/panel/PanelBlogBulkPage';
 import PanelBlogEditorPage from './pages/panel/PanelBlogEditorPage';
 import PanelReferencesPage from './pages/panel/PanelReferencesPage';
 import PanelAiPage from './pages/panel/PanelAiPage';
@@ -63,6 +64,7 @@ export default function App() {
         >
           <Route index element={<PanelDashboardPage />} />
           <Route path="blog" element={<PanelBlogPage />} />
+          <Route path="blog/bulk" element={<PanelBlogBulkPage />} />
           <Route path="blog/new" element={<PanelBlogEditorPage />} />
           <Route path="blog/:id" element={<PanelBlogEditorPage />} />
           <Route path="referanslar" element={<PanelReferencesPage />} />

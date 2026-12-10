@@ -102,6 +102,10 @@ export const contentApi = {
     const response = await api.put<ApiResponse<BlogPost>>(`/content/blog/${id}`, payload);
     return response.data.data;
   },
+  blogBulkCreate: async (posts: (BlogPayload & { title: string; content: string })[]) => {
+    const response = await api.post<ApiResponse<BlogPost[]>>('/content/blog/bulk', { posts });
+    return response.data.data;
+  },
   blogDelete: async (id: string) => {
     await api.delete(`/content/blog/${id}`);
   },
@@ -109,7 +113,7 @@ export const contentApi = {
     const response = await api.get<ApiListResponse<Reference>>('/content/references');
     return response.data.data;
   },
-  referenceCreate: async (payload: Partial<Reference> & { name: string; quote: string }) => {
+  referenceCreate: async (payload: Partial<Reference> & { imageUrl: string; url: string }) => {
     const response = await api.post<ApiResponse<Reference>>('/content/references', payload);
     return response.data.data;
   },

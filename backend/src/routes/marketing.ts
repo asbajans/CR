@@ -28,6 +28,29 @@ function normalizeTags(value: unknown): string[] {
   return [];
 }
 
+function isFlagEnabled(name: string) {
+  const raw = String(process.env[name] || '')
+    .trim()
+    .toLowerCase();
+  return ['1', 'true', 'yes', 'on'].includes(raw);
+}
+
+function normalizeUrl(value?: string | null) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+const DEMO_ACCOUNTS = [
+  { email: 'admin@crdent.com', label: 'Yönetici' },
+  { email: 'doktor@crdent.com', label: 'Doktor' },
+  { email: 'doktor2@crdent.com', label: 'Doktor' },
+  { email: 'cagri@crdent.com', label: 'Çağrı Merkezi' },
+  { email: 'satis@crdent.com', label: 'Satış Danışmanı' },
+  { email: 'banko@crdent.com', label: 'Banko' },
+];
+
 const blogSchema = z.object({
   title: z.string().trim().min(3),
   slug: z.string().trim().optional(),
@@ -42,11 +65,16 @@ const blogSchema = z.object({
   aiGenerated: z.boolean().optional(),
 });
 
+const bulkBlogSchema = z.object({
+  posts: z.array(blogSchema).min(1).max(50),
+});
+
 const referenceSchema = z.object({
-  name: z.string().trim().min(2),
+  name: z.string().trim().optional().nullable(),
   title: z.string().trim().optional().nullable(),
   company: z.string().trim().optional().nullable(),
-  quote: z.string().trim().min(5),
+  quote: z.string().trim().optional().nullable(),
+  url: z.string().trim().optional().nullable(),
   imageUrl: z.string().trim().optional().nullable(),
   rating: z.coerce.number().int().min(1).max(5).optional(),
   isPublished: z.boolean().optional(),
@@ -170,6 +198,45 @@ publicRouter.get(
   })
 );
 
+publicRouter.get(
+  '/demo',
+  asyncHandler(async (_req: Request, res: Response) => {
+    if (!isFlagEnabled('DEMO_MODE_ENABLED')) {
+      return res.json({ success: true, data: { enabled: false } });
+    }
+
+    const emails = DEMO_ACCOUNTS.map((account) => account.email);
+    const [users, patients, appointments, leads, plans, invoices] = await Promise.all([
+      prisma.user.findMany({
+        where: { email: { in: emails } },
+        select: { email: true, name: true, role: true },
+      }),
+      prisma.patient.count(),
+      prisma.appointment.count(),
+      prisma.lead.count(),
+      prisma.treatmentPlan.count(),
+      prisma.invoice.count(),
+    ]);
+
+    const byEmail = new Map(users.map((user) => [user.email, user]));
+    const accounts = DEMO_ACCOUNTS.flatMap((definition) => {
+      const user = byEmail.get(definition.email);
+      if (!user) return [];
+      return [{ label: definition.label, name: user.name, email: user.email, role: user.role }];
+    });
+
+    res.json({
+      success: true,
+      data: {
+        enabled: accounts.length > 0,
+        password: process.env.DEMO_LOGIN_PASSWORD || '123456',
+        accounts,
+        totals: { patients, appointments, leads, plans, invoices },
+      },
+    });
+  })
+);
+
 // ---------- Admin: blog ----------
 
 adminRouter.get(
@@ -255,6 +322,46 @@ adminRouter.post(
   })
 );
 
+adminRouter.post(
+  '/blog/bulk',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const { posts } = bulkBlogSchema.parse(req.body);
+    const created = [];
+
+    for (const item of posts) {
+      const slug = await ensureUniqueSlug(item.slug || item.title);
+      const status = item.status || 'DRAFT';
+      const post = await prisma.blogPost.create({
+        data: {
+          title: item.title,
+          slug,
+          excerpt: item.excerpt || null,
+          content: item.content,
+          coverImageUrl: item.coverImageUrl || null,
+          status,
+          authorName: item.authorName || req.user?.email || null,
+          tags: normalizeTags(item.tags),
+          metaTitle: item.metaTitle || null,
+          metaDescription: item.metaDescription || null,
+          aiGenerated: Boolean(item.aiGenerated),
+          publishedAt: status === 'PUBLISHED' ? new Date() : null,
+        },
+      });
+      created.push(post);
+    }
+
+    await recordAudit({
+      ...auditInput(req),
+      action: 'BLOG_BULK_CREATE',
+      entity: 'blog',
+      statusCode: 201,
+      description: `${created.length} blog yazısı toplu oluşturuldu`,
+    });
+
+    res.status(201).json({ success: true, data: created });
+  })
+);
+
 adminRouter.put(
   '/blog/:id',
   asyncHandler(async (req: AuthRequest, res: Response) => {
@@ -332,14 +439,21 @@ adminRouter.post(
   '/references',
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = referenceSchema.parse(req.body);
+    const logo = normalizeUrl(data.imageUrl);
+    const link = normalizeUrl(data.url);
+    if (!logo || !link) {
+      return res.status(400).json({ success: false, message: 'Logo ve link zorunludur' });
+    }
+
     const max = await prisma.reference.aggregate({ _max: { sortOrder: true } });
     const reference = await prisma.reference.create({
       data: {
-        name: data.name,
+        name: data.name || null,
         title: data.title || null,
         company: data.company || null,
-        quote: data.quote,
-        imageUrl: data.imageUrl || null,
+        quote: data.quote || null,
+        url: link,
+        imageUrl: logo,
         rating: data.rating ?? 5,
         isPublished: data.isPublished ?? true,
         sortOrder: data.sortOrder ?? (max._max.sortOrder ?? 0) + 1,
@@ -351,7 +465,7 @@ adminRouter.post(
       entity: 'reference',
       entityId: reference.id,
       statusCode: 201,
-      description: `Referans eklendi: ${reference.name}`,
+      description: `Referans eklendi: ${reference.name || reference.url || reference.id}`,
     });
     res.status(201).json({ success: true, data: reference });
   })
@@ -366,11 +480,12 @@ adminRouter.put(
     const reference = await prisma.reference.update({
       where: { id: existing.id },
       data: {
-        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.name !== undefined ? { name: data.name || null } : {}),
         ...(data.title !== undefined ? { title: data.title || null } : {}),
         ...(data.company !== undefined ? { company: data.company || null } : {}),
-        ...(data.quote !== undefined ? { quote: data.quote } : {}),
-        ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl || null } : {}),
+        ...(data.quote !== undefined ? { quote: data.quote || null } : {}),
+        ...(data.url !== undefined ? { url: normalizeUrl(data.url) } : {}),
+        ...(data.imageUrl !== undefined ? { imageUrl: normalizeUrl(data.imageUrl) } : {}),
         ...(data.rating !== undefined ? { rating: data.rating } : {}),
         ...(data.isPublished !== undefined ? { isPublished: data.isPublished } : {}),
         ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
@@ -382,7 +497,7 @@ adminRouter.put(
       entity: 'reference',
       entityId: reference.id,
       statusCode: 200,
-      description: `Referans güncellendi: ${reference.name}`,
+      description: `Referans güncellendi: ${reference.name || reference.url || reference.id}`,
     });
     res.json({ success: true, data: reference });
   })

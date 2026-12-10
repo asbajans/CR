@@ -1249,10 +1249,11 @@ model BlogPost {
 
 model Reference {
   id          String   @id @default(uuid()) @db.Uuid
-  name        String
+  name        String?
   title       String?
   company     String?
-  quote       String
+  quote       String?
+  url         String?
   imageUrl    String?
   rating      Int      @default(5)
   isPublished Boolean  @default(true)
