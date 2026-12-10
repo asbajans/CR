@@ -91,6 +91,8 @@ Bu üç değişken doluysa ve veritabanında kullanıcı yoksa ilk açılışta 
 - `META_GRAPH_API_VERSION` (varsayılan `v26.0`), `META_PAGE_ID`, `META_AD_ACCOUNT_ID`, `META_SYNC_INTERVAL_MINUTES`.
 - OAuth otomatik kurulumu için `META_OAUTH_REDIRECT_URI` ve gerekirse `META_OAUTH_SCOPES`.
 - `MESSAGING_MODULE_ENABLED`: WhatsApp / Messenger / Instagram ortak gelen kutusu modülünü açar (`true`/`1`/`yes`/`on`). Varsayılan `false`.
+- `DEMO_MODE_ENABLED` ve `DEMO_LOGIN_PASSWORD`: Giriş ekranındaki demo hesaplarını ve ortak demo şifresini açar. Müşteri kurulumlarında `false` bırakın.
+- `PANEL_ADMIN_EMAILS`: İçerik paneline erişebilecek ADMIN e-postaları (virgülle ayrılır). Boşsa tüm ADMIN hesapları erişebilir.
 
 Entegrasyon gizli alanları (access token, API secret vb.) veritabanında AES-256-GCM ile şifrelenir ve API yanıtlarında maskelenir.
 
@@ -155,8 +157,9 @@ Yönetici panelinde **Entegrasyon & Kampanya** ekranını açın.
 
 - Pazarlama sitesi `website/` klasöründedir; üretimde `okliva.com.tr` alan adına bağlanır.
 - Genel API'ler: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/references`.
-- İçerik paneli: `https://okliva.com.tr/panel` (CRM yönetici hesabıyla giriş, yalnızca `ADMIN` rolü).
-- Panelden blog yazıları (taslak/yayında), referanslar ve SEO alanları yönetilir.
+- İçerik paneli: `https://okliva.com.tr/panel` (yalnızca `ADMIN` rolü; `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki hesaplar).
+- Panelden blog yazıları (taslak/yayında), toplu Markdown yükleme, referanslar ve SEO alanları yönetilir.
+- Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad ve açıklama opsiyoneldir.
 - **AI Studio** (`/panel/ai`) ve yazı editöründeki "AI ile Oluştur" özelliği Gemini API kullanır; blog, sosyal medya ve genel metin üretebilir.
 - AI üretimi için backend ortamına `GEMINI_API_KEY` ekleyin. Anahtar yoksa panel AI çağrılarında 503 döner, diğer özellikler çalışmaya devam eder.
 
