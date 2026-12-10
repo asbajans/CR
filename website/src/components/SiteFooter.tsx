@@ -15,9 +15,6 @@ export default function SiteFooter() {
           <a href="https://demo.okliva.com.tr" className="transition hover:text-foreground">
             Demo
           </a>
-          <Link to="/panel" className="transition hover:text-foreground">
-            Yönetim Paneli
-          </Link>
           <a href="mailto:info@okliva.com.tr" className="transition hover:text-foreground">
             info@okliva.com.tr
           </a>
