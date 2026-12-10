@@ -3,9 +3,19 @@ import bcrypt from 'bcryptjs';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
+import { getPanelAllowedEmails } from '../lib/panelAccess';
 import { z } from 'zod';
 
 const router = Router();
+
+function requesterIsPanelAdmin(req: AuthRequest) {
+  const email = String(req.user?.email || '').trim().toLowerCase();
+  return getPanelAllowedEmails().includes(email);
+}
+
+function isProtectedPanelEmail(email: string) {
+  return getPanelAllowedEmails().includes(String(email || '').trim().toLowerCase());
+}
 
 const createUserSchema = z.object({
   name: z.string().min(2),
@@ -38,8 +48,11 @@ router.get(
 router.get(
   '/',
   roleGuard('ADMIN'),
-  asyncHandler(async (_req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const panelEmails = getPanelAllowedEmails();
+    const hidePanelAccounts = panelEmails.length > 0 && !requesterIsPanelAdmin(req);
     const users = await prisma.user.findMany({
+      where: hidePanelAccounts ? { email: { notIn: panelEmails } } : undefined,
       select: { id: true, name: true, email: true, role: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     });
@@ -68,8 +81,15 @@ router.post(
 router.put(
   '/:id',
   roleGuard('ADMIN'),
-  asyncHandler(async (req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = updateUserSchema.parse(req.body);
+    const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { email: true } });
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
+    }
+    if (!requesterIsPanelAdmin(req) && isProtectedPanelEmail(target.email)) {
+      return res.status(403).json({ success: false, message: 'Panel hesabı başka bir yönetici tarafından değiştirilemez' });
+    }
     const user = await prisma.user.update({
       where: { id: req.params.id },
       data: {
@@ -91,6 +111,13 @@ router.delete(
     if (req.user!.id === req.params.id) {
       return res.status(400).json({ success: false, message: 'Kendi hesabınızı silemezsiniz' });
     }
+    const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { email: true } });
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
+    }
+    if (!requesterIsPanelAdmin(req) && isProtectedPanelEmail(target.email)) {
+      return res.status(403).json({ success: false, message: 'Panel hesabı başka bir yönetici tarafından silinemez' });
+    }
     await prisma.user.delete({ where: { id: req.params.id } });
     res.json({ success: true, data: { id: req.params.id } });
   })
@@ -99,13 +126,16 @@ router.delete(
 router.get(
   '/:id',
   roleGuard('ADMIN'),
-  asyncHandler(async (req: Request, res: Response) => {
+  asyncHandler(async (req: AuthRequest, res: Response) => {
     const user = await prisma.user.findUnique({
       where: { id: req.params.id },
       select: { id: true, name: true, email: true, role: true, createdAt: true },
     });
     if (!user) {
       return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
+    }
+    if (!requesterIsPanelAdmin(req) && isProtectedPanelEmail(user.email)) {
+      return res.status(403).json({ success: false, message: 'Panel hesabı görüntülenemez' });
     }
     res.json({ success: true, data: user });
   })
