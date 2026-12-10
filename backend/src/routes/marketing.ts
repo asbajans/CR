@@ -1,16 +1,25 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { generateMarketingContent, isAiConfigured, slugify } from '../lib/ai';
+import { isPanelEmailAllowed } from '../lib/panelAccess';
 
 const publicRouter = Router();
 const adminRouter = Router();
 
+function panelAccessGuard(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!isPanelEmailAllowed(req.user?.email || '')) {
+    return res.status(403).json({ success: false, message: 'Bu hesap içerik paneline yetkili değil' });
+  }
+  next();
+}
+
 adminRouter.use(authMiddleware);
 adminRouter.use(roleGuard('ADMIN'));
+adminRouter.use(panelAccessGuard);
 
 const tagSchema = z.union([z.array(z.string()), z.string()]);
 
@@ -234,6 +243,22 @@ publicRouter.get(
         totals: { patients, appointments, leads, plans, invoices },
       },
     });
+  })
+);
+
+// ---------- Admin: session ----------
+
+adminRouter.get(
+  '/session',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, name: true, email: true, role: true, createdAt: true },
+    });
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
+    }
+    res.json({ success: true, data: user });
   })
 );
 

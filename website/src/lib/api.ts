@@ -47,11 +47,12 @@ export const authApi = {
     const response = await api.post<ApiResponse<{ user: AdminUser; token: string }>>('/auth/login', {
       email,
       password,
+      scope: 'panel',
     });
     return response.data.data;
   },
   me: async () => {
-    const response = await api.get<ApiResponse<AdminUser>>('/auth/me');
+    const response = await api.get<ApiResponse<AdminUser>>('/content/session');
     return response.data.data;
   },
 };

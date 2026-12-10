@@ -6,12 +6,14 @@ import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
+import { isPanelEmailAllowed } from '../lib/panelAccess';
 
 const router = Router();
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  scope: z.enum(['panel']).optional(),
 });
 
 const setupSchema = z.object({
@@ -109,6 +111,21 @@ router.post(
         description: 'Başarısız giriş denemesi (hatalı şifre)',
       });
       return res.status(401).json({ success: false, message: 'E-posta veya şifre hatalı' });
+    }
+    if (data.scope === 'panel' && (user.role !== 'ADMIN' || !isPanelEmailAllowed(user.email))) {
+      await recordAudit({
+        ...requestMeta(req),
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        role: user.role,
+        action: 'LOGIN_FAILED',
+        entity: 'auth',
+        entityId: user.id,
+        statusCode: 403,
+        description: 'Panel girişi reddedildi (yetkisiz hesap)',
+      });
+      return res.status(403).json({ success: false, message: 'Bu hesap içerik paneline yetkili değil' });
     }
     const token = signToken(user);
     await recordAudit({

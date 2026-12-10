@@ -272,10 +272,12 @@ Meta App ID, App Secret, WhatsApp Phone Number ID, WABA ID bilgileri `.env` dosy
 
 - Pazarlama sitesi `website/` klasöründedir; `okliva.com.tr` üzerinde yayınlanır ve `/api` isteklerini backend'e proxy'ler.
 - Genel API: `GET /api/public/blog`, `GET /api/public/blog/:slug`, `GET /api/public/references`.
-- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, referans CRUD, `GET /ai/status`, `POST /ai/generate`.
-- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/referanslar`, `/panel/ai`.
+- Yönetim API'si: `/api/content/*` (JWT + `ADMIN` rolü) — blog CRUD, toplu blog (`POST /api/content/blog/bulk`), referans CRUD, `GET /ai/status`, `POST /ai/generate`.
+- İçerik paneli rotaları: `/panel` (özet), `/panel/blog`, `/panel/blog/bulk`, `/panel/blog/new`, `/panel/blog/:id`, `/panel/referanslar`, `/panel/ai`.
 - AI içerik üretimi Gemini REST API ile yapılır; `GEMINI_API_KEY` ve `GEMINI_MODEL` (varsayılan `gemini-2.5-flash`) ortam değişkenleri kullanılır. Anahtar yoksa AI endpointleri 503 döner.
-- Panel girişi CRM kullanıcı tablosunu kullanır (`POST /api/auth/login`); yalnızca ADMIN hesapları kabul edilir.
+- Panel girişi CRM kullanıcı tablosunu kullanır (`POST /api/auth/login`, `scope=panel`); yalnızca ADMIN hesapları kabul edilir. `PANEL_ADMIN_EMAILS` doluysa yalnızca listedeki e-postalar panele girebilir (demo: `panel@okliva.com.tr`).
+- Referans eklerken logo (`imageUrl`) ve link (`url`) zorunludur; ad/açıklama opsiyoneldir.
+- Demo hesapları yalnızca `DEMO_MODE_ENABLED=true` iken giriş ekranında gösterilir; ortak şifre `DEMO_LOGIN_PASSWORD` (varsayılan `123456`). Müşteri kurulumlarında demo modu kapalıdır.
 
 ## Dosya Yapısı
 
@@ -384,5 +386,5 @@ okliva-crm/
 - Tıbbi kayıtlar sadece Doktor ve Yönetici tarafından görülebilir
 - HBYS (Sağlık Bakanlığı) entegrasyonu YOK, sadece sistem akışı örneği olarak kullanıldı
 - Meta API bilgileri (App ID, Secret, Phone Number ID, WABA ID) sen panele gireceksin
-- Website içerik paneli `okliva.com.tr/panel` altındadır ve CRM ADMIN hesaplarıyla çalışır; AI anahtarı `GEMINI_API_KEY` olarak backend ortamına eklenir
+- Website içerik paneli `okliva.com.tr/panel` altındadır; `PANEL_ADMIN_EMAILS` ile yetkili ADMIN hesapları sınırlandırılır (demo: `panel@okliva.com.tr`, demo admin değil). AI anahtarı `GEMINI_API_KEY` olarak backend ortamına eklenir
 - AI üretilen içerikler yayın öncesi kontrol edilmelidir; tıbbi tanı/tedavi garantisi üretilmez

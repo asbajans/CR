@@ -51,7 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const result = await authApi.login(email, password);
     if (result.user.role !== 'ADMIN') {
-      throw new Error('Bu panel yalnızca yönetici hesapları içindir.');
+      throw new Error('Bu panel yalnızca yetkili panel hesapları içindir.');
     }
     setToken(result.token);
     setUser(result.user);

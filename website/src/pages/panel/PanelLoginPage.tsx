@@ -46,7 +46,7 @@ export default function PanelLoginPage() {
           </div>
           <p className="mt-2 text-sm text-muted-foreground">İçerik yönetim paneline hoş geldiniz.</p>
           <div className="mt-6 flex items-center gap-2 rounded-xl bg-secondary/70 px-3 py-2 text-xs text-muted-foreground">
-            <LockKeyhole className="h-3.5 w-3.5 text-accent" /> Bu panel yalnızca CRM yönetici hesapları içindir.
+            <LockKeyhole className="h-3.5 w-3.5 text-accent" /> Bu panel yalnızca yetkili içerik yöneticisi hesapları içindir.
           </div>
           <label className="mt-6 block text-sm">
             <span className="mb-1.5 block font-medium">E-posta</span>
@@ -82,7 +82,7 @@ export default function PanelLoginPage() {
           </button>
         </form>
         <p className="mt-6 text-center text-xs text-muted-foreground">
-          CRM hesabınızla giriş yapın · demo.okliva.com.tr
+          Yetkili panel hesabınızla giriş yapın.
         </p>
       </div>
     </div>
