@@ -401,11 +401,13 @@ function buildQrUrl(qrCode?: string | null, qrBase64?: string | null): string | 
   return null;
 }
 
+const qrMemoryCache = new Map<string, { qrCode: string | null; qrImageUrl: string | null; updatedAt: number }>();
+
 export async function ensureInstanceNameForLicense(license: ClientLicense): Promise<string> {
   if (license.waInstanceName) return license.waInstanceName;
   const instanceName = `okliva_${license.id.replace(/-/g, '').slice(0, 12)}`;
-  await prisma.clientLicense.update({
-    where: { id: license.id },
+  await prisma.clientLicense.updateMany({
+    where: { id: license.id, waInstanceName: null },
     data: { waInstanceName: instanceName },
   });
   return instanceName;
@@ -418,8 +420,9 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
 
   if (!forceReset) {
     try {
-      const st = await waReq(cfg, 'GET', `instance/connectionState/${encodeURIComponent(instanceName)}`, undefined, 5000);
+      const st = await waReq(cfg, 'GET', `instance/connectionState/${encodeURIComponent(instanceName)}`, undefined, 4000);
       if (mapState(findStr(st, ['state', 'status', 'connectionStatus'])) === 'CONNECTED') {
+        qrMemoryCache.delete(instanceName);
         await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: 'CONNECTED' } });
         return {
           sessionId: instanceName,
@@ -433,57 +436,90 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
       // create/connect below
     }
   } else {
-    await waReq(cfg, 'DELETE', `instance/delete/${encodeURIComponent(instanceName)}`, undefined, 8000).catch(() => {});
-    await new Promise((r) => setTimeout(r, 500));
+    qrMemoryCache.delete(instanceName);
+    await waReq(cfg, 'DELETE', `instance/delete/${encodeURIComponent(instanceName)}`, undefined, 6000).catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
   }
-
-  try {
-    await waReq(cfg, 'POST', 'instance/create', {
-      instanceName,
-      integration: 'WHATSAPP-BAILEYS',
-      qrcode: true,
-      syncFullHistory: false,
-      groupsIgnore: true,
-    });
-    await new Promise((r) => setTimeout(r, 1500));
-  } catch (err) {
-    if (!/already|exist|in use/i.test(err instanceof Error ? err.message : String(err))) {
-      throw err;
-    }
-  }
-
-  await waReq(cfg, 'POST', `webhook/set/${encodeURIComponent(instanceName)}`, {
-    webhook: {
-      enabled: true,
-      url: webhookUrl,
-      byEvents: false,
-      base64: false,
-      events: ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],
-    },
-  }).catch(() => {});
 
   let qrCode: string | null = null;
   let qrBase64: string | null = null;
   let status: 'CONNECTED' | 'QR_READY' | 'CONNECTING' | 'DISCONNECTED' | 'IDLE' = 'CONNECTING';
 
-  for (let i = 0; i < 8; i += 1) {
-    try {
-      const resp = await waReq(cfg, 'GET', `instance/connect/${encodeURIComponent(instanceName)}`, undefined, 8000);
-      qrCode = findStr(resp, ['code', 'qrcode', 'qr', 'qrCode']);
-      qrBase64 = findStr(resp, ['base64', 'qrBase64', 'qrcodeBase64']);
-      const mapped = mapState(findStr(resp, ['state', 'status', 'connectionStatus']));
-      if (mapped === 'CONNECTED') {
-        status = 'CONNECTED';
-        break;
-      }
-      if (qrBase64 || qrCode) {
+  try {
+    const createResp = await waReq(
+      cfg,
+      'POST',
+      'instance/create',
+      {
+        instanceName,
+        integration: 'WHATSAPP-BAILEYS',
+        qrcode: true,
+        syncFullHistory: false,
+        groupsIgnore: true,
+      },
+      12000
+    );
+    qrCode = findStr(createResp, ['code', 'qrcode', 'qr', 'qrCode']);
+    qrBase64 = findStr(createResp, ['base64', 'qrBase64', 'qrcodeBase64']);
+    if (qrBase64 || qrCode) {
+      status = 'QR_READY';
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/already|exist|in use|403|409/i.test(msg)) {
+      throw err;
+    }
+  }
+
+  // Configure webhook in background so connect returns fast
+  void waReq(
+    cfg,
+    'POST',
+    `webhook/set/${encodeURIComponent(instanceName)}`,
+    {
+      webhook: {
+        enabled: true,
+        url: webhookUrl,
+        byEvents: false,
+        base64: false,
+        events: ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],
+      },
+    },
+    8000
+  ).catch(() => {});
+
+  if (status !== 'QR_READY') {
+    for (let i = 0; i < 5; i += 1) {
+      const cached = qrMemoryCache.get(instanceName);
+      if (cached && Date.now() - cached.updatedAt < 60_000 && (cached.qrImageUrl || cached.qrCode)) {
+        qrCode = cached.qrCode;
+        qrBase64 = cached.qrImageUrl;
         status = 'QR_READY';
         break;
       }
-    } catch {
-      // retry
+      try {
+        const resp = await waReq(cfg, 'GET', `instance/connect/${encodeURIComponent(instanceName)}`, undefined, 5000);
+        qrCode = findStr(resp, ['code', 'qrcode', 'qr', 'qrCode']);
+        qrBase64 = findStr(resp, ['base64', 'qrBase64', 'qrcodeBase64']);
+        const mapped = mapState(findStr(resp, ['state', 'status', 'connectionStatus']));
+        if (mapped === 'CONNECTED') {
+          status = 'CONNECTED';
+          break;
+        }
+        if (qrBase64 || qrCode) {
+          status = 'QR_READY';
+          break;
+        }
+      } catch {
+        // retry
+      }
+      await new Promise((r) => setTimeout(r, 1000));
     }
-    await new Promise((r) => setTimeout(r, 1200));
+  }
+
+  const qrImageUrl = status === 'CONNECTED' ? null : buildQrUrl(qrCode, qrBase64);
+  if (qrImageUrl || qrCode) {
+    qrMemoryCache.set(instanceName, { qrCode, qrImageUrl, updatedAt: Date.now() });
   }
 
   await prisma.clientLicense.update({
@@ -495,7 +531,7 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
     sessionId: instanceName,
     status,
     qrCode: status === 'CONNECTED' ? null : qrCode,
-    qrImageUrl: status === 'CONNECTED' ? null : buildQrUrl(qrCode, qrBase64),
+    qrImageUrl,
     bridgeOnline: true,
   };
 }
@@ -503,15 +539,34 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
 export async function centralWaStatus(license: ClientLicense) {
   const cfg = await getHubRawConfig();
   const instanceName = await ensureInstanceNameForLicense(license);
+  const cached = qrMemoryCache.get(instanceName);
+  const freshCached = cached && Date.now() - cached.updatedAt < 90_000 ? cached : null;
   try {
-    const resp = await waReq(cfg, 'GET', `instance/connectionState/${encodeURIComponent(instanceName)}`, undefined, 5000);
-    const status = mapState(findStr(resp, ['state', 'status', 'connectionStatus']));
+    const resp = await waReq(cfg, 'GET', `instance/connectionState/${encodeURIComponent(instanceName)}`, undefined, 4000);
+    let status = mapState(findStr(resp, ['state', 'status', 'connectionStatus']));
+    if (status === 'CONNECTED') {
+      qrMemoryCache.delete(instanceName);
+    } else if (freshCached?.qrImageUrl) {
+      status = 'QR_READY';
+    }
     if (status !== license.waSessionStatus) {
       await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: status } });
     }
-    return { sessionId: instanceName, status, bridgeOnline: true };
+    return {
+      sessionId: instanceName,
+      status,
+      qrCode: status === 'CONNECTED' ? null : freshCached?.qrCode || null,
+      qrImageUrl: status === 'CONNECTED' ? null : freshCached?.qrImageUrl || null,
+      bridgeOnline: true,
+    };
   } catch {
-    return { sessionId: instanceName, status: license.waSessionStatus || 'IDLE', bridgeOnline: false };
+    return {
+      sessionId: instanceName,
+      status: freshCached?.qrImageUrl ? 'QR_READY' : license.waSessionStatus || 'IDLE',
+      qrCode: freshCached?.qrCode || null,
+      qrImageUrl: freshCached?.qrImageUrl || null,
+      bridgeOnline: false,
+    };
   }
 }
 
@@ -564,8 +619,18 @@ export async function forwardEvolutionWebhookToClient(body: any) {
   if (!license) return;
 
   const ev = String(body?.event || body?.eventType || '').toLowerCase();
+  if (ev.includes('qrcode')) {
+    const qrBase64 = findStr(body?.data || body, ['base64', 'qrBase64']);
+    const qrCode = findStr(body?.data || body, ['code', 'qrcode', 'qr']);
+    const qrImageUrl = buildQrUrl(qrCode, qrBase64);
+    if (qrImageUrl || qrCode) {
+      qrMemoryCache.set(instanceName, { qrCode, qrImageUrl, updatedAt: Date.now() });
+      await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: 'QR_READY' } });
+    }
+  }
   if (ev.includes('connection')) {
     const status = mapState(findStr(body?.data || body, ['state', 'status', 'connectionStatus']));
+    if (status === 'CONNECTED') qrMemoryCache.delete(instanceName);
     await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: status } });
   }
 
