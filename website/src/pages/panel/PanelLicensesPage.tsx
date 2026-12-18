@@ -1,0 +1,649 @@
+import { useEffect, useState } from 'react';
+import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Activity, PauseCircle, PlayCircle } from 'lucide-react';
+import { apiErrorMessage, contentApi } from '../../lib/api';
+import type { ClientLicense, ClientLicenseUsageEvent, LicenseEntitlements, LicenseQuotas } from '../../types';
+
+const FEATURE_LABELS: Record<keyof LicenseEntitlements, string> = {
+  whatsappQr: 'WhatsApp QR Köprüsü',
+  messagingApi: 'Mesajlaşma API',
+  aiAutoReply: 'AI Otomatik Yanıt',
+  aiTranscript: 'Ses Transkripti (STT)',
+  aiAnalysis: 'AI Konuşma/Çağrı Analizi',
+  pbxIntegration: 'Santral (Asterisk/Twilio/Zadarma)',
+  voiceAiAgent: 'Sesli AI Ajan',
+};
+
+const PLAN_PRESETS: Record<
+  string,
+  { planName: string; entitlements: LicenseEntitlements; quotas: LicenseQuotas }
+> = {
+  STARTER: {
+    planName: 'CRDent Başlangıç',
+    entitlements: {
+      whatsappQr: true,
+      messagingApi: true,
+      aiAutoReply: false,
+      aiTranscript: false,
+      aiAnalysis: false,
+      pbxIntegration: false,
+      voiceAiAgent: false,
+    },
+    quotas: {
+      aiTokensLimit: 100_000,
+      aiRepliesLimit: 250,
+      transcriptMinutesLimit: 0,
+      callMinutesLimit: 0,
+      whatsappSessionsLimit: 1,
+    },
+  },
+  PRO_AI: {
+    planName: 'CRDent Pro AI',
+    entitlements: {
+      whatsappQr: true,
+      messagingApi: true,
+      aiAutoReply: true,
+      aiTranscript: true,
+      aiAnalysis: true,
+      pbxIntegration: false,
+      voiceAiAgent: false,
+    },
+    quotas: {
+      aiTokensLimit: 1_000_000,
+      aiRepliesLimit: 3_000,
+      transcriptMinutesLimit: 300,
+      callMinutesLimit: 0,
+      whatsappSessionsLimit: 3,
+    },
+  },
+  PRO_AI_PBX: {
+    planName: 'CRDent Pro AI + Santral',
+    entitlements: {
+      whatsappQr: true,
+      messagingApi: true,
+      aiAutoReply: true,
+      aiTranscript: true,
+      aiAnalysis: true,
+      pbxIntegration: true,
+      voiceAiAgent: true,
+    },
+    quotas: {
+      aiTokensLimit: 3_000_000,
+      aiRepliesLimit: 10_000,
+      transcriptMinutesLimit: 1_000,
+      callMinutesLimit: 2_000,
+      whatsappSessionsLimit: 5,
+    },
+  },
+};
+
+const emptyForm = () => ({
+  id: '',
+  clientName: '',
+  contactEmail: '',
+  contactPhone: '',
+  instanceUrl: '',
+  planCode: 'PRO_AI_PBX',
+  planName: PLAN_PRESETS.PRO_AI_PBX.planName,
+  status: 'ACTIVE' as 'ACTIVE' | 'SUSPENDED' | 'EXPIRED',
+  validUntil: '',
+  notes: '',
+  entitlements: { ...PLAN_PRESETS.PRO_AI_PBX.entitlements },
+  quotas: { ...PLAN_PRESETS.PRO_AI_PBX.quotas },
+});
+
+export default function PanelLicensesPage() {
+  const [licenses, setLicenses] = useState<ClientLicense[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [usageModal, setUsageModal] = useState<{
+    license: ClientLicense | null;
+    events: ClientLicenseUsageEvent[];
+    loading: boolean;
+  }>({ license: null, events: [], loading: false });
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await contentApi.licenses();
+      setLicenses(data);
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const applyPreset = (code: string) => {
+    const preset = PLAN_PRESETS[code];
+    if (!preset) return;
+    setForm((prev) => ({
+      ...prev,
+      planCode: code,
+      planName: preset.planName,
+      entitlements: { ...preset.entitlements },
+      quotas: { ...preset.quotas },
+    }));
+  };
+
+  const openNew = () => {
+    setForm(emptyForm());
+    setModalOpen(true);
+  };
+
+  const openEdit = (lic: ClientLicense) => {
+    setForm({
+      id: lic.id,
+      clientName: lic.clientName,
+      contactEmail: lic.contactEmail || '',
+      contactPhone: lic.contactPhone || '',
+      instanceUrl: lic.instanceUrl || lic.lastInstanceUrl || '',
+      planCode: lic.planCode,
+      planName: lic.planName,
+      status: lic.status,
+      validUntil: lic.validUntil ? lic.validUntil.slice(0, 10) : '',
+      notes: lic.notes || '',
+      entitlements: { ...lic.entitlements },
+      quotas: { ...lic.quotas },
+    });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload = {
+        clientName: form.clientName.trim(),
+        contactEmail: form.contactEmail.trim() || null,
+        contactPhone: form.contactPhone.trim() || null,
+        instanceUrl: form.instanceUrl.trim() || null,
+        planCode: form.planCode,
+        planName: form.planName.trim(),
+        status: form.status,
+        validUntil: form.validUntil ? new Date(`${form.validUntil}T23:59:59Z`).toISOString() : null,
+        notes: form.notes.trim() || null,
+        entitlements: form.entitlements,
+        quotas: form.quotas,
+      };
+      if (form.id) {
+        await contentApi.licenseUpdate(form.id, payload);
+        setNotice('Müşteri lisansı ve paket limitleri güncellendi.');
+      } else {
+        await contentApi.licenseCreate({ ...payload, contactEmail: form.contactEmail.trim() || undefined, contactPhone: form.contactPhone.trim() || undefined, instanceUrl: form.instanceUrl.trim() || undefined, notes: form.notes.trim() || undefined });
+        setNotice('Yeni CRDent müşteri lisansı ve Client Key oluşturuldu.');
+      }
+      setModalOpen(false);
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copyKey = async (key: string) => {
+    try {
+      await navigator.clipboard.writeText(key);
+      setNotice('Client Key panoya kopyalandı.');
+    } catch {
+      setNotice(`Client Key: ${key}`);
+    }
+  };
+
+  const toggleSuspend = async (lic: ClientLicense) => {
+    const nextStatus = lic.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await contentApi.licenseUpdate(lic.id, { status: nextStatus });
+      setNotice(`${lic.clientName} lisans durumu ${nextStatus} olarak güncellendi.`);
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
+  };
+
+  const rotateKey = async (lic: ClientLicense) => {
+    if (!window.confirm(`${lic.clientName} için yeni Client Key üretilsin mi? Eski anahtar hemen geçersiz olur.`)) return;
+    try {
+      await contentApi.licenseRotateKey(lic.id);
+      setNotice('Yeni Client Key üretildi.');
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
+  };
+
+  const removeLicense = async (lic: ClientLicense) => {
+    if (!window.confirm(`${lic.clientName} lisansı kalıcı olarak silinsin mi?`)) return;
+    try {
+      await contentApi.licenseDelete(lic.id);
+      setNotice('Lisans silindi.');
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
+  };
+
+  const openUsage = async (lic: ClientLicense) => {
+    setUsageModal({ license: lic, events: [], loading: true });
+    try {
+      const data = await contentApi.licenseUsage(lic.id);
+      setUsageModal({ license: lic, events: data.events, loading: false });
+    } catch (err) {
+      setError(apiErrorMessage(err));
+      setUsageModal({ license: null, events: [], loading: false });
+    }
+  };
+
+  const activeCount = licenses.filter((l) => l.status === 'ACTIVE').length;
+  const totalAiReplies = licenses.reduce((acc, l) => acc + (l.monthlyUsage?.AI_REPLY || 0), 0);
+  const totalCallMin = licenses.reduce((acc, l) => acc + (l.monthlyUsage?.PBX_CALL_MINUTES || 0), 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold">CRDent Lisanslar & Client Key Yönetimi</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Her klinik kurulumu için benzersiz Client Key üretin; AI, transkript, santral ve WhatsApp QR paketlerini buradan yönetin.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={load} className="btn-secondary !px-4 !py-2 text-xs">
+            <RefreshCw className="h-3.5 w-3.5" /> Yenile
+          </button>
+          <button type="button" onClick={openNew} className="btn-primary !px-4 !py-2 text-xs">
+            <Plus className="h-4 w-4" /> Yeni Müşteri Lisansı
+          </button>
+        </div>
+      </div>
+
+      {error && <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
+      {notice && <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm text-primary">{notice}</div>}
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Aktif Müşteri Lisansı</div>
+          <div className="mt-2 text-3xl font-bold">
+            {activeCount} <span className="text-sm font-normal text-muted-foreground">/ {licenses.length}</span>
+          </div>
+        </div>
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Aylık Toplam AI Yanıt</div>
+          <div className="mt-2 text-3xl font-bold text-primary">{totalAiReplies}</div>
+        </div>
+        <div className="rounded-2xl border border-border bg-card p-5">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Aylık Toplam Santral (dk)</div>
+          <div className="mt-2 text-3xl font-bold">{totalCallMin.toFixed(1)}</div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+          Lisanslar yükleniyor...
+        </div>
+      ) : licenses.length === 0 ? (
+        <div className="rounded-2xl border border-border bg-card p-10 text-center">
+          <KeyRound className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 text-sm font-medium">Henüz tanımlı müşteri lisansı yok.</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Örneğin Saatçi Diş Kliniği için yeni bir Client Key oluşturup Saatçi CRM → Ayarlar → CRDent / Okliva Lisans ekranına yapıştırabilirsiniz.
+          </p>
+          <button type="button" onClick={openNew} className="btn-primary mt-4 !px-5 !py-2.5 text-xs">
+            <Plus className="h-4 w-4" /> İlk Lisansı Oluştur
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {licenses.map((lic) => (
+            <div key={lic.id} className="rounded-2xl border border-border bg-card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold">{lic.clientName}</h2>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        lic.status === 'ACTIVE'
+                          ? 'bg-emerald-500/15 text-emerald-500'
+                          : lic.status === 'SUSPENDED'
+                            ? 'bg-amber-500/15 text-amber-500'
+                            : 'bg-destructive/15 text-destructive'
+                      }`}
+                    >
+                      {lic.status}
+                    </span>
+                    <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground">
+                      {lic.planName}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <code className="rounded-lg bg-secondary px-2.5 py-1 font-mono text-foreground">{lic.clientKey}</code>
+                    <button
+                      type="button"
+                      onClick={() => copyKey(lic.clientKey)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-secondary"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Kopyala
+                    </button>
+                    {(lic.lastInstanceUrl || lic.instanceUrl) && (
+                      <span>· Kurulum: {lic.lastInstanceUrl || lic.instanceUrl}</span>
+                    )}
+                    {lic.lastHeartbeatAt && (
+                      <span>· Son Bağlantı: {new Date(lic.lastHeartbeatAt).toLocaleString('tr-TR')}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => openUsage(lic)} className="btn-secondary !px-3 !py-1.5 text-xs">
+                    <Activity className="h-3.5 w-3.5" /> Kullanım
+                  </button>
+                  <button type="button" onClick={() => openEdit(lic)} className="btn-secondary !px-3 !py-1.5 text-xs">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Paket / Düzenle
+                  </button>
+                  <button type="button" onClick={() => toggleSuspend(lic)} className="btn-secondary !px-3 !py-1.5 text-xs">
+                    {lic.status === 'ACTIVE' ? (
+                      <>
+                        <PauseCircle className="h-3.5 w-3.5" /> Askıya Al
+                      </>
+                    ) : (
+                      <>
+                        <PlayCircle className="h-3.5 w-3.5" /> Aktifleştir
+                      </>
+                    )}
+                  </button>
+                  <button type="button" onClick={() => rotateKey(lic)} className="btn-secondary !px-3 !py-1.5 text-xs">
+                    <KeyRound className="h-3.5 w-3.5" /> Key Yenile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeLicense(lic)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-destructive/40 px-3 py-1.5 text-xs text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {[
+                  { label: 'AI Token', used: lic.monthlyUsage?.AI_TOKENS || 0, limit: lic.quotas?.aiTokensLimit },
+                  { label: 'AI Yanıt', used: lic.monthlyUsage?.AI_REPLY || 0, limit: lic.quotas?.aiRepliesLimit },
+                  { label: 'STT (dk)', used: lic.monthlyUsage?.STT_MINUTES || 0, limit: lic.quotas?.transcriptMinutesLimit },
+                  { label: 'Santral (dk)', used: lic.monthlyUsage?.PBX_CALL_MINUTES || 0, limit: lic.quotas?.callMinutesLimit },
+                  { label: 'WA QR Mesaj', used: lic.monthlyUsage?.WHATSAPP_QR_MESSAGE || 0, limit: null },
+                ].map((m) => (
+                  <div key={m.label} className="rounded-xl bg-secondary/50 p-3 text-xs">
+                    <div className="text-muted-foreground">{m.label}</div>
+                    <div className="mt-1 font-semibold">
+                      {Number(m.used).toLocaleString('tr-TR')}
+                      {m.limit ? ` / ${Number(m.limit).toLocaleString('tr-TR')}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {(Object.keys(FEATURE_LABELS) as Array<keyof LicenseEntitlements>).map((key) => (
+                  <span
+                    key={key}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                      lic.entitlements?.[key]
+                        ? 'bg-primary/15 text-primary'
+                        : 'bg-secondary text-muted-foreground line-through'
+                    }`}
+                  >
+                    {FEATURE_LABELS[key]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-6 shadow-xl my-8">
+            <h2 className="text-lg font-bold">{form.id ? 'Müşteri Lisansını Düzenle' : 'Yeni CRDent Müşteri Lisansı'}</h2>
+            <form onSubmit={handleSave} className="mt-4 space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Klinik / Müşteri Adı *</label>
+                  <input
+                    required
+                    value={form.clientName}
+                    onChange={(e) => setForm({ ...form, clientName: e.target.value })}
+                    placeholder="Saatçi Diş Kliniği"
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Kurulum URL</label>
+                  <input
+                    value={form.instanceUrl}
+                    onChange={(e) => setForm({ ...form, instanceUrl: e.target.value })}
+                    placeholder="https://saatci.asb.web.tr"
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Hazır Paket Şablonu</label>
+                  <select
+                    value={form.planCode}
+                    onChange={(e) => applyPreset(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="STARTER">Başlangıç (Sadece Mesajlaşma / WA QR)</option>
+                    <option value="PRO_AI">Pro AI (Mesajlaşma + AI Yanıt & Analiz + STT)</option>
+                    <option value="PRO_AI_PBX">Pro AI + Santral (Tüm Modüller)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Durum</label>
+                  <select
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value as any })}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="ACTIVE">ACTIVE (Aktif)</option>
+                    <option value="SUSPENDED">SUSPENDED (Askıda)</option>
+                    <option value="EXPIRED">EXPIRED (Süresi Dolmuş)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Paket Adı</label>
+                  <input
+                    value={form.planName}
+                    onChange={(e) => setForm({ ...form, planName: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Geçerlilik Tarihi (opsiyonel)</label>
+                  <input
+                    type="date"
+                    value={form.validUntil}
+                    onChange={(e) => setForm({ ...form, validUntil: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Modül Yetkileri</div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(Object.keys(FEATURE_LABELS) as Array<keyof LicenseEntitlements>).map((key) => (
+                    <label key={key} className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.entitlements[key])}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            entitlements: { ...form.entitlements, [key]: e.target.checked },
+                          })
+                        }
+                      />
+                      {FEATURE_LABELS[key]}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                  Aylık Kullanım Kotaları (boş = sınırsız)
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="text-xs text-muted-foreground">AI Token Limiti</label>
+                    <input
+                      type="number"
+                      value={form.quotas.aiTokensLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: { ...form.quotas, aiTokensLimit: e.target.value ? Number(e.target.value) : null },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">AI Yanıt Limiti</label>
+                    <input
+                      type="number"
+                      value={form.quotas.aiRepliesLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: { ...form.quotas, aiRepliesLimit: e.target.value ? Number(e.target.value) : null },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">Transkript (dk)</label>
+                    <input
+                      type="number"
+                      value={form.quotas.transcriptMinutesLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: {
+                            ...form.quotas,
+                            transcriptMinutesLimit: e.target.value ? Number(e.target.value) : null,
+                          },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">Santral Çağrı (dk)</label>
+                    <input
+                      type="number"
+                      value={form.quotas.callMinutesLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: { ...form.quotas, callMinutesLimit: e.target.value ? Number(e.target.value) : null },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">WA QR Oturum Sayısı</label>
+                    <input
+                      type="number"
+                      value={form.quotas.whatsappSessionsLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: {
+                            ...form.quotas,
+                            whatsappSessionsLimit: e.target.value ? Number(e.target.value) : null,
+                          },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary !px-4 !py-2 text-xs">
+                  Vazgeç
+                </button>
+                <button type="submit" disabled={saving} className="btn-primary !px-5 !py-2 text-xs">
+                  {saving ? 'Kaydediliyor...' : form.id ? 'Güncelle' : 'Client Key Oluştur'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {usageModal.license && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold">{usageModal.license.clientName} — Kullanım Logları</h2>
+              <button
+                type="button"
+                onClick={() => setUsageModal({ license: null, events: [], loading: false })}
+                className="btn-secondary !px-3 !py-1 text-xs"
+              >
+                Kapat
+              </button>
+            </div>
+            <div className="mt-4 max-h-96 overflow-y-auto">
+              {usageModal.loading ? (
+                <p className="text-sm text-muted-foreground">Yükleniyor...</p>
+              ) : usageModal.events.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Henüz bu kurulumdan gelen kullanım olayı yok.</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border text-muted-foreground">
+                    <tr>
+                      <th className="py-2 pr-3">Tarih</th>
+                      <th className="py-2 pr-3">Metrik</th>
+                      <th className="py-2 pr-3">Miktar</th>
+                      <th className="py-2">Referans</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {usageModal.events.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="py-2 pr-3 text-muted-foreground">{new Date(ev.recordedAt).toLocaleString('tr-TR')}</td>
+                        <td className="py-2 pr-3 font-medium">{ev.metric}</td>
+                        <td className="py-2 pr-3">
+                          {ev.quantity} {ev.unit}
+                        </td>
+                        <td className="py-2 text-muted-foreground">{ev.referenceType || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   ExternalLink,
   FileText,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Quote,
@@ -17,6 +18,7 @@ const navItems: Array<{ to: string; label: string; icon: LucideIcon; end?: boole
   { to: '/panel/blog', label: 'Blog Editörü', icon: FileText },
   { to: '/panel/deneyimler', label: 'Deneyimler', icon: Star },
   { to: '/panel/referanslar', label: 'Referanslar', icon: Quote },
+  { to: '/panel/lisanslar', label: 'Lisanslar & Paketler', icon: KeyRound },
   { to: '/panel/ai', label: 'AI Studio', icon: Sparkles },
 ];
 

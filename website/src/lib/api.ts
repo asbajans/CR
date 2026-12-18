@@ -10,6 +10,10 @@ import type {
   BlogPost,
   BlogPostSummary,
   BlogTopic,
+  ClientLicense,
+  ClientLicenseUsageEvent,
+  LicenseEntitlements,
+  LicenseQuotas,
   Reference,
   Testimonial,
 } from '../types';
@@ -200,5 +204,58 @@ export const contentApi = {
   aiGenerate: async (payload: AiGenerateInput) => {
     const response = await api.post<ApiResponse<AiGenerateResult>>('/content/ai/generate', payload);
     return response.data.data;
+  },
+  licenses: async () => {
+    const response = await api.get<ApiResponse<ClientLicense[]>>('/content/licenses');
+    return response.data.data;
+  },
+  licenseCreate: async (payload: {
+    clientName: string;
+    productCode?: string;
+    contactEmail?: string;
+    contactPhone?: string;
+    instanceUrl?: string;
+    planCode?: string;
+    planName?: string;
+    status?: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED';
+    validUntil?: string | null;
+    notes?: string;
+    entitlements?: Partial<LicenseEntitlements>;
+    quotas?: Partial<LicenseQuotas>;
+  }) => {
+    const response = await api.post<ApiResponse<ClientLicense>>('/content/licenses', payload);
+    return response.data.data;
+  },
+  licenseUpdate: async (
+    id: string,
+    payload: Partial<{
+      clientName: string;
+      contactEmail: string | null;
+      contactPhone: string | null;
+      instanceUrl: string | null;
+      planCode: string;
+      planName: string;
+      status: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED';
+      validUntil: string | null;
+      notes: string | null;
+      entitlements: Partial<LicenseEntitlements>;
+      quotas: Partial<LicenseQuotas>;
+    }>
+  ) => {
+    const response = await api.put<ApiResponse<ClientLicense>>(`/content/licenses/${id}`, payload);
+    return response.data.data;
+  },
+  licenseRotateKey: async (id: string) => {
+    const response = await api.post<ApiResponse<ClientLicense>>(`/content/licenses/${id}/rotate-key`);
+    return response.data.data;
+  },
+  licenseUsage: async (id: string) => {
+    const response = await api.get<
+      ApiResponse<{ monthlyUsage: Record<string, number>; events: ClientLicenseUsageEvent[] }>
+    >(`/content/licenses/${id}/usage`);
+    return response.data.data;
+  },
+  licenseDelete: async (id: string) => {
+    await api.delete(`/content/licenses/${id}`);
   },
 };

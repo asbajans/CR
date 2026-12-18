@@ -126,3 +126,53 @@ export type AiGenerateInput = {
   audience?: string;
   length?: 'SHORT' | 'MEDIUM' | 'LONG';
 };
+
+export type LicenseEntitlements = {
+  whatsappQr: boolean;
+  messagingApi: boolean;
+  aiAutoReply: boolean;
+  aiTranscript: boolean;
+  aiAnalysis: boolean;
+  pbxIntegration: boolean;
+  voiceAiAgent: boolean;
+};
+
+export type LicenseQuotas = {
+  aiTokensLimit: number | null;
+  aiRepliesLimit: number | null;
+  transcriptMinutesLimit: number | null;
+  callMinutesLimit: number | null;
+  whatsappSessionsLimit: number | null;
+};
+
+export type ClientLicense = {
+  id: string;
+  clientKey: string;
+  productCode: string;
+  clientName: string;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  instanceUrl?: string | null;
+  lastInstanceUrl?: string | null;
+  planCode: string;
+  planName: string;
+  status: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED';
+  entitlements: LicenseEntitlements;
+  quotas: LicenseQuotas;
+  validUntil?: string | null;
+  lastHeartbeatAt?: string | null;
+  notes?: string | null;
+  monthlyUsage: Record<string, number>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ClientLicenseUsageEvent = {
+  id: string;
+  metric: string;
+  quantity: string | number;
+  unit: string;
+  referenceType?: string | null;
+  referenceId?: string | null;
+  recordedAt: string;
+};

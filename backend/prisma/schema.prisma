@@ -1315,3 +1315,48 @@ model Testimonial {
 
   @@index([isPublished, reviewedAt])
 }
+
+model ClientLicense {
+  id              String    @id @default(uuid()) @db.Uuid
+  clientKey       String    @unique
+  productCode     String    @default("CRDENT")
+  clientName      String
+  contactEmail    String?
+  contactPhone    String?
+  instanceUrl     String?
+  lastInstanceUrl String?
+  planCode        String    @default("PRO_AI_PBX")
+  planName        String    @default("CRDent Pro AI + Santral")
+  status          String    @default("ACTIVE")
+  entitlements    Json?
+  quotas          Json?
+  validUntil      DateTime?
+  lastHeartbeatAt DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  usageEvents     ClientLicenseUsage[]
+
+  @@index([status])
+  @@index([productCode])
+  @@index([createdAt])
+}
+
+model ClientLicenseUsage {
+  id              String        @id @default(uuid()) @db.Uuid
+  licenseId       String        @db.Uuid
+  license         ClientLicense @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  externalEventId String?       @unique
+  metric          String
+  quantity        Decimal       @default(1)
+  unit            String        @default("count")
+  referenceType   String?
+  referenceId     String?
+  metadata        Json?
+  recordedAt      DateTime      @default(now())
+  createdAt       DateTime      @default(now())
+
+  @@index([licenseId, metric, recordedAt])
+  @@index([recordedAt])
+}
