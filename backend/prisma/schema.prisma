@@ -1330,6 +1330,9 @@ model ClientLicense {
   status          String    @default("ACTIVE")
   entitlements    Json?
   quotas          Json?
+  waInstanceName  String?   @unique
+  waSessionStatus String    @default("IDLE")
+  waPhoneNumber   String?
   validUntil      DateTime?
   lastHeartbeatAt DateTime?
   notes           String?
@@ -1341,6 +1344,16 @@ model ClientLicense {
   @@index([status])
   @@index([productCode])
   @@index([createdAt])
+}
+
+model OklivaHubSettings {
+  id           String   @id @default(uuid()) @db.Uuid
+  key          String   @unique @default("default")
+  aiProvider   String   @default("openrouter")
+  aiModel      String   @default("openai/gpt-4o-mini")
+  configEnc    Json?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
 }
 
 model ClientLicenseUsage {

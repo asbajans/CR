@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Activity, PauseCircle, PlayCircle } from 'lucide-react';
+import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Activity, PauseCircle, PlayCircle, Settings2 } from 'lucide-react';
 import { apiErrorMessage, contentApi } from '../../lib/api';
 import type { ClientLicense, ClientLicenseUsageEvent, LicenseEntitlements, LicenseQuotas } from '../../types';
 
@@ -98,6 +98,18 @@ export default function PanelLicensesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [hubOpen, setHubOpen] = useState(false);
+  const [hubStatus, setHubStatus] = useState<any>(null);
+  const [hubSaving, setHubSaving] = useState(false);
+  const [hubForm, setHubForm] = useState({
+    aiProvider: 'openrouter',
+    aiModel: 'openai/gpt-4o-mini',
+    openrouterApiKey: '',
+    openaiApiKey: '',
+    geminiApiKey: '',
+    anthropicApiKey: '',
+    whisperServerUrl: '',
+  });
   const [form, setForm] = useState(emptyForm);
   const [usageModal, setUsageModal] = useState<{
     license: ClientLicense | null;
@@ -109,12 +121,61 @@ export default function PanelLicensesPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await contentApi.licenses();
+      const [data, hub] = await Promise.all([contentApi.licenses(), contentApi.hubSettings().catch(() => null)]);
       setLicenses(data);
+      if (hub) {
+        setHubStatus(hub);
+        setHubForm({
+          aiProvider: hub.aiProvider || 'openrouter',
+          aiModel: hub.aiModel || 'openai/gpt-4o-mini',
+          openrouterApiKey: hub.config?.openrouterApiKey || '',
+          openaiApiKey: hub.config?.openaiApiKey || '',
+          geminiApiKey: hub.config?.geminiApiKey || '',
+          anthropicApiKey: hub.config?.anthropicApiKey || '',
+          whisperServerUrl: hub.config?.whisperServerUrl || '',
+        });
+      }
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveHub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHubSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await contentApi.hubSettingsUpdate({
+        aiProvider: hubForm.aiProvider,
+        aiModel: hubForm.aiModel.trim(),
+        config: {
+          openrouterApiKey: hubForm.openrouterApiKey.trim(),
+          openaiApiKey: hubForm.openaiApiKey.trim(),
+          geminiApiKey: hubForm.geminiApiKey.trim(),
+          anthropicApiKey: hubForm.anthropicApiKey.trim(),
+          whisperServerUrl: hubForm.whisperServerUrl.trim(),
+        },
+      });
+      setHubStatus(updated);
+      setNotice('Merkezi AI ve servis anahtarları kaydedildi. Tüm klinikler anında bu altyapıyı kullanacaktır.');
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setHubSaving(false);
+    }
+  };
+
+  const toggleModule = async (lic: ClientLicense, featureKey: keyof LicenseEntitlements) => {
+    try {
+      await contentApi.licenseUpdate(lic.id, {
+        entitlements: { ...lic.entitlements, [featureKey]: !lic.entitlements[featureKey] },
+      });
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
     }
   };
 
@@ -259,6 +320,9 @@ export default function PanelLicensesPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setHubOpen((v) => !v)} className="btn-secondary !px-4 !py-2 text-xs">
+            <Settings2 className="h-3.5 w-3.5" /> Merkezi AI & Servis Keyleri
+          </button>
           <button type="button" onClick={load} className="btn-secondary !px-4 !py-2 text-xs">
             <RefreshCw className="h-3.5 w-3.5" /> Yenile
           </button>
@@ -267,6 +331,103 @@ export default function PanelLicensesPage() {
           </button>
         </div>
       </div>
+
+      {hubStatus && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-xs">
+          <span className="font-semibold">Merkezi Altyapı Durumu:</span>
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${hubStatus.aiConfigured ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'}`}>
+            AI ({hubStatus.aiProvider} / {hubStatus.aiModel}): {hubStatus.aiConfigured ? 'Aktif' : 'API Key Eksik'}
+          </span>
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${hubStatus.waBridgeOnline ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'}`}>
+            WhatsApp QR Sunucusu: {hubStatus.waBridgeOnline ? 'Çevrimiçi' : 'Başlatılıyor / Çevrimdışı'}
+          </span>
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${hubStatus.whisperConfigured ? 'bg-emerald-500/15 text-emerald-500' : 'bg-secondary text-muted-foreground'}`}>
+            Transkript (Whisper): {hubStatus.whisperConfigured ? 'Hazır' : 'OpenAI Key / Whisper URL Gerekli'}
+          </span>
+        </div>
+      )}
+
+      {hubOpen && (
+        <form onSubmit={saveHub} className="rounded-2xl border border-primary/30 bg-card p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-bold">Merkezi AI & Transkript API Anahtarları (Sadece Okliva)</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Tüm klinik kurulumları (Saatçi vb.) bu anahtarları Okliva üzerinden kendi Client Key'leriyle kullanır; müşteriler API key görmez.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="text-xs text-muted-foreground">Aktif AI Sağlayıcı</label>
+              <select
+                value={hubForm.aiProvider}
+                onChange={(e) => setHubForm({ ...hubForm, aiProvider: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              >
+                <option value="openrouter">OpenRouter</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">Varsayılan AI Modeli</label>
+              <input
+                value={hubForm.aiModel}
+                onChange={(e) => setHubForm({ ...hubForm, aiModel: e.target.value })}
+                placeholder="openai/gpt-4o-mini"
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">Whisper STT URL (opsiyonel)</label>
+              <input
+                value={hubForm.whisperServerUrl}
+                onChange={(e) => setHubForm({ ...hubForm, whisperServerUrl: e.target.value })}
+                placeholder="http://whisper-server:9000"
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">OpenRouter API Key</label>
+              <input
+                type="password"
+                value={hubForm.openrouterApiKey}
+                onChange={(e) => setHubForm({ ...hubForm, openrouterApiKey: e.target.value })}
+                placeholder="sk-or-v1-..."
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">OpenAI API Key (Chat & Whisper)</label>
+              <input
+                type="password"
+                value={hubForm.openaiApiKey}
+                onChange={(e) => setHubForm({ ...hubForm, openaiApiKey: e.target.value })}
+                placeholder="sk-..."
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">Gemini API Key</label>
+              <input
+                type="password"
+                value={hubForm.geminiApiKey}
+                onChange={(e) => setHubForm({ ...hubForm, geminiApiKey: e.target.value })}
+                placeholder="AIza..."
+                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setHubOpen(false)} className="btn-secondary !px-4 !py-2 text-xs">
+              Kapat
+            </button>
+            <button type="submit" disabled={hubSaving} className="btn-primary !px-5 !py-2 text-xs">
+              {hubSaving ? 'Kaydediliyor...' : 'Merkezi Ayarları Kaydet'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {error && <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
       {notice && <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm text-primary">{notice}</div>}
@@ -393,18 +554,21 @@ export default function PanelLicensesPage() {
                 ))}
               </div>
 
-              <div className="mt-3 flex flex-wrap gap-1.5">
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground mr-1">Modüller (tıkla aç/kapa):</span>
                 {(Object.keys(FEATURE_LABELS) as Array<keyof LicenseEntitlements>).map((key) => (
-                  <span
+                  <button
                     key={key}
-                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                    type="button"
+                    onClick={() => toggleModule(lic, key)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
                       lic.entitlements?.[key]
-                        ? 'bg-primary/15 text-primary'
-                        : 'bg-secondary text-muted-foreground line-through'
+                        ? 'bg-primary/15 text-primary hover:bg-primary/25'
+                        : 'bg-secondary text-muted-foreground line-through hover:bg-secondary/80'
                     }`}
                   >
                     {FEATURE_LABELS[key]}
-                  </span>
+                  </button>
                 ))}
               </div>
             </div>

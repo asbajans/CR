@@ -258,4 +258,16 @@ export const contentApi = {
   licenseDelete: async (id: string) => {
     await api.delete(`/content/licenses/${id}`);
   },
+  hubSettings: async () => {
+    const response = await api.get<ApiResponse<any>>('/content/licenses/hub-settings');
+    return response.data.data;
+  },
+  hubSettingsUpdate: async (payload: {
+    aiProvider?: string;
+    aiModel?: string;
+    config?: Record<string, string>;
+  }) => {
+    const response = await api.put<ApiResponse<any>>('/content/licenses/hub-settings', payload);
+    return response.data.data;
+  },
 };

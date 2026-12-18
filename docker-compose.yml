@@ -23,8 +23,48 @@ services:
     image: redis:7-alpine
     container_name: okliva-redis
     restart: unless-stopped
+    command: redis-server --appendonly yes
     ports:
       - "127.0.0.1:4103:6379"
+    volumes:
+      - okliva_redis_data:/data
+    networks:
+      - okliva_network
+
+  wa-bridge:
+    image: evoapicloud/evolution-api:v2.3.7
+    container_name: okliva-wa-bridge
+    restart: unless-stopped
+    environment:
+      SERVER_URL: "http://wa-bridge:8080"
+      AUTHENTICATION_TYPE: "apikey"
+      AUTHENTICATION_API_KEY: "${WA_BRIDGE_API_KEY:-okliva-wa-bridge-key-change-me}"
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
+      DEL_INSTANCE: "false"
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: "postgresql"
+      DATABASE_CONNECTION_URI: "postgresql://${POSTGRES_USER:-okliva}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-okliva}?schema=evolution"
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "true"
+      DATABASE_SAVE_DATA_CHATS: "true"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "true"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: "redis://redis:6379/2"
+      CACHE_REDIS_PREFIX_KEY: "okliva_evolution"
+      QRCODE_LIMIT: "15"
+      CONFIG_SESSION_PHONE_CLIENT: "Okliva CRDent"
+      CONFIG_SESSION_PHONE_NAME: "Chrome"
+      LOG_LEVEL: "ERROR,WARN,INFO"
+    volumes:
+      - okliva_wa_bridge_data:/evolution/instances
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
     networks:
       - okliva_network
 
@@ -81,6 +121,13 @@ services:
       OPENROUTER_FALLBACK_MODEL: "${OPENROUTER_FALLBACK_MODEL:-openai/gpt-4o-mini}"
       OPENROUTER_SITE_URL: "${OPENROUTER_SITE_URL:-https://okliva.com.tr}"
       OPENROUTER_APP_NAME: "${OPENROUTER_APP_NAME:-Okliva}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      WHISPER_SERVER_URL: "${WHISPER_SERVER_URL:-}"
+      WA_BRIDGE_URL: "${WA_BRIDGE_URL:-http://wa-bridge:8080}"
+      WA_BRIDGE_API_KEY: "${WA_BRIDGE_API_KEY:-okliva-wa-bridge-key-change-me}"
+      WA_BRIDGE_WEBHOOK_BASE_URL: "${WA_BRIDGE_WEBHOOK_BASE_URL:-http://backend:3001}"
       BLOG_AUTOMATION_INTERVAL_SECONDS: "${BLOG_AUTOMATION_INTERVAL_SECONDS:-60}"
     volumes:
       - okliva_backups:/app/backups
@@ -136,3 +183,5 @@ networks:
 volumes:
   okliva_db_data:
   okliva_backups:
+  okliva_redis_data:
+  okliva_wa_bridge_data:

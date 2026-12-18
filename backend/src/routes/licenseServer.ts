@@ -1,15 +1,30 @@
 import crypto from 'crypto';
 import { Router, Request, Response, NextFunction } from 'express';
+import { ClientLicense } from '@prisma/client';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { isPanelEmailAllowed } from '../lib/panelAccess';
+import {
+  centralWaConnect,
+  centralWaDisconnect,
+  centralWaFetchMessages,
+  centralWaSendText,
+  centralWaStatus,
+  forwardEvolutionWebhookToClient,
+  getHubPublicStatus,
+  runCentralLlm,
+  runCentralTranscribe,
+  saveHubSettings,
+} from '../services/oklivaHub';
 
 export const publicLicenseRouter = Router();
+export const publicAiProxyRouter = Router();
+export const publicWaQrProxyRouter = Router();
 export const panelLicenseRouter = Router();
 
-const DEFAULT_ENTITLEMENTS = {
+const DEFAULT_ENTITLEMENTS: Record<string, boolean> = {
   whatsappQr: true,
   messagingApi: true,
   aiAutoReply: true,
@@ -19,7 +34,7 @@ const DEFAULT_ENTITLEMENTS = {
   voiceAiAgent: true,
 };
 
-const DEFAULT_QUOTAS = {
+const DEFAULT_QUOTAS: Record<string, number | null> = {
   aiTokensLimit: 1_000_000,
   aiRepliesLimit: 3_000,
   transcriptMinutesLimit: 300,
@@ -42,9 +57,7 @@ function monthStartUtc() {
 
 function extractBearerKey(req: Request): string {
   const auth = String(req.headers.authorization || '').trim();
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim();
-  }
+  if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
   const fromBody = typeof req.body?.clientKey === 'string' ? req.body.clientKey.trim() : '';
   const fromHeader = String(req.headers['x-client-key'] || '').trim();
   return fromBody || fromHeader;
@@ -53,13 +66,9 @@ function extractBearerKey(req: Request): string {
 async function getMonthlyUsageSummary(licenseId: string) {
   const grouped = await prisma.clientLicenseUsage.groupBy({
     by: ['metric'],
-    where: {
-      licenseId,
-      recordedAt: { gte: monthStartUtc() },
-    },
+    where: { licenseId, recordedAt: { gte: monthStartUtc() } },
     _sum: { quantity: true },
   });
-
   const totals: Record<string, number> = {
     AI_TOKENS: 0,
     AI_REPLY: 0,
@@ -74,61 +83,155 @@ async function getMonthlyUsageSummary(licenseId: string) {
   return totals;
 }
 
+function mergeEntitlements(raw: unknown): Record<string, boolean> {
+  return {
+    ...DEFAULT_ENTITLEMENTS,
+    ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, boolean>),
+  };
+}
+
+function mergeQuotas(raw: unknown): Record<string, number | null> {
+  return {
+    ...DEFAULT_QUOTAS,
+    ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, number | null>),
+  };
+}
+
+async function authenticateActiveLicense(
+  req: Request,
+  res: Response,
+  requiredFeature?: string,
+  quotaCheck?: { metric: string; quotaKey: string }
+): Promise<ClientLicense | null> {
+  const clientKey = extractBearerKey(req);
+  if (!clientKey) {
+    res.status(401).json({ success: false, message: 'Lisans anahtarı (Client Key) gereklidir.' });
+    return null;
+  }
+
+  const license = await prisma.clientLicense.findUnique({ where: { clientKey } });
+  if (!license) {
+    res.status(401).json({ success: false, message: 'Geçersiz lisans anahtarı.' });
+    return null;
+  }
+
+  const instanceUrl = String(req.headers['x-crdent-instance'] || req.body?.instanceUrl || '').trim() || null;
+  let status = license.status.toUpperCase();
+  if (license.validUntil && license.validUntil.getTime() < Date.now() && status === 'ACTIVE') {
+    status = 'EXPIRED';
+    await prisma.clientLicense.update({
+      where: { id: license.id },
+      data: { status: 'EXPIRED', lastHeartbeatAt: new Date(), ...(instanceUrl ? { lastInstanceUrl: instanceUrl } : {}) },
+    });
+  } else {
+    await prisma.clientLicense
+      .update({
+        where: { id: license.id },
+        data: { lastHeartbeatAt: new Date(), ...(instanceUrl ? { lastInstanceUrl: instanceUrl } : {}) },
+      })
+      .catch(() => {});
+  }
+
+  if (status === 'SUSPENDED') {
+    res.status(403).json({ success: false, status: 'SUSPENDED', message: 'Lisansınız askıya alınmıştır.' });
+    return null;
+  }
+  if (status === 'EXPIRED') {
+    res.status(402).json({ success: false, status: 'EXPIRED', message: 'Lisans süreniz dolmuştur.' });
+    return null;
+  }
+
+  if (requiredFeature) {
+    const ents = mergeEntitlements(license.entitlements);
+    if (!ents[requiredFeature]) {
+      res.status(403).json({
+        success: false,
+        message: `Bu modül (${requiredFeature}) paketinizde aktif değil.`,
+      });
+      return null;
+    }
+  }
+
+  if (quotaCheck) {
+    const quotas = mergeQuotas(license.quotas);
+    const limit = quotas[quotaCheck.quotaKey];
+    if (typeof limit === 'number' && limit > 0) {
+      const usage = await getMonthlyUsageSummary(license.id);
+      const used = usage[quotaCheck.metric] || 0;
+      if (used >= limit) {
+        res.status(403).json({
+          success: false,
+          message: `Aylık paket kotanız doldu (${used}/${limit}). Okliva yöneticinizle iletişime geçin.`,
+        });
+        return null;
+      }
+    }
+  }
+
+  return license;
+}
+
+async function logCentralUsage(
+  licenseId: string,
+  metric: string,
+  quantity: number,
+  unit: string,
+  referenceType?: string,
+  referenceId?: string
+) {
+  if (!Number.isFinite(quantity) || quantity <= 0) return;
+  await prisma.clientLicenseUsage
+    .create({
+      data: {
+        licenseId,
+        metric,
+        quantity,
+        unit,
+        referenceType: referenceType || null,
+        referenceId: referenceId || null,
+      },
+    })
+    .catch(() => {});
+}
+
 // ==========================================
-// PUBLIC CLIENT LICENSE API (/api/v1/licenses)
-// Called by Saatci CRM and other CRDent customer instances
+// 1) PUBLIC LICENSE VERIFY & USAGE (/api/v1/licenses)
 // ==========================================
 
 publicLicenseRouter.post(
   '/verify',
   asyncHandler(async (req: Request, res: Response) => {
     const clientKey = extractBearerKey(req);
-    if (!clientKey) {
-      return res.status(401).json({ valid: false, message: 'Client key gereklidir' });
-    }
+    if (!clientKey) return res.status(401).json({ valid: false, message: 'Lisans anahtarı gereklidir' });
 
     const license = await prisma.clientLicense.findUnique({ where: { clientKey } });
-    if (!license) {
-      return res.status(401).json({ valid: false, status: 'INVALID', message: 'Geçersiz client key' });
-    }
+    if (!license) return res.status(401).json({ valid: false, status: 'INVALID', message: 'Geçersiz lisans anahtarı' });
 
     const instanceUrl = String(req.body?.instanceUrl || req.headers['x-crdent-instance'] || '').trim() || null;
-
+    const requestedName = String(req.body?.clientName || '').trim();
     let effectiveStatus = license.status.toUpperCase();
     if (license.validUntil && license.validUntil.getTime() < Date.now() && effectiveStatus === 'ACTIVE') {
       effectiveStatus = 'EXPIRED';
-      await prisma.clientLicense.update({
-        where: { id: license.id },
-        data: { status: 'EXPIRED', lastHeartbeatAt: new Date(), ...(instanceUrl ? { lastInstanceUrl: instanceUrl } : {}) },
-      });
-    } else {
-      await prisma.clientLicense.update({
-        where: { id: license.id },
-        data: { lastHeartbeatAt: new Date(), ...(instanceUrl ? { lastInstanceUrl: instanceUrl } : {}) },
-      });
     }
+
+    await prisma.clientLicense.update({
+      where: { id: license.id },
+      data: {
+        status: effectiveStatus,
+        lastHeartbeatAt: new Date(),
+        ...(instanceUrl ? { lastInstanceUrl: instanceUrl } : {}),
+        ...(requestedName && !license.clientName ? { clientName: requestedName } : {}),
+      },
+    });
 
     if (effectiveStatus === 'SUSPENDED') {
-      return res.status(403).json({
-        valid: false,
-        status: 'SUSPENDED',
-        clientName: license.clientName,
-        message: 'Lisans askıya alınmış. Lütfen Okliva yöneticinizle iletişime geçin.',
-      });
+      return res.status(403).json({ valid: false, status: 'SUSPENDED', clientName: license.clientName, message: 'Lisans askıya alınmış.' });
     }
-
     if (effectiveStatus === 'EXPIRED') {
-      return res.status(402).json({
-        valid: false,
-        status: 'EXPIRED',
-        clientName: license.clientName,
-        validUntil: license.validUntil?.toISOString() || null,
-        message: 'Lisans süresi dolmuş. Lütfen Okliva panelinden yenileyin.',
-      });
+      return res.status(402).json({ valid: false, status: 'EXPIRED', clientName: license.clientName, validUntil: license.validUntil?.toISOString() || null, message: 'Lisans süresi dolmuş.' });
     }
 
     const usage = await getMonthlyUsageSummary(license.id);
-
     res.json({
       valid: true,
       status: effectiveStatus,
@@ -137,17 +240,8 @@ publicLicenseRouter.post(
       planCode: license.planCode,
       planName: license.planName,
       validUntil: license.validUntil?.toISOString() || null,
-      entitlements: {
-        ...DEFAULT_ENTITLEMENTS,
-        ...((license.entitlements && typeof license.entitlements === 'object' ? license.entitlements : {}) as Record<
-          string,
-          boolean
-        >),
-      },
-      quotas: {
-        ...DEFAULT_QUOTAS,
-        ...((license.quotas && typeof license.quotas === 'object' ? license.quotas : {}) as Record<string, number | null>),
-      },
+      entitlements: mergeEntitlements(license.entitlements),
+      quotas: mergeQuotas(license.quotas),
       usage,
     });
   })
@@ -156,37 +250,30 @@ publicLicenseRouter.post(
 publicLicenseRouter.post(
   '/usage',
   asyncHandler(async (req: Request, res: Response) => {
-    const clientKey = extractBearerKey(req);
-    if (!clientKey) {
-      return res.status(401).json({ success: false, message: 'Client key gereklidir' });
-    }
+    const license = await authenticateActiveLicense(req, res);
+    if (!license) return;
 
-    const license = await prisma.clientLicense.findUnique({ where: { clientKey } });
-    if (!license) {
-      return res.status(401).json({ success: false, message: 'Geçersiz client key' });
-    }
+    const parsed = z
+      .object({
+        instanceUrl: z.string().optional(),
+        events: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              metric: z.string().min(1).max(64),
+              quantity: z.coerce.number().min(0),
+              unit: z.string().max(32).optional(),
+              referenceType: z.string().max(64).nullable().optional(),
+              referenceId: z.string().max(128).nullable().optional(),
+              metadata: z.any().optional(),
+              createdAt: z.string().optional(),
+            })
+          )
+          .max(500),
+      })
+      .parse(req.body);
 
-    const bodySchema = z.object({
-      instanceUrl: z.string().optional(),
-      events: z
-        .array(
-          z.object({
-            id: z.string().optional(),
-            metric: z.string().min(1).max(64),
-            quantity: z.coerce.number().min(0),
-            unit: z.string().max(32).optional(),
-            referenceType: z.string().max(64).nullable().optional(),
-            referenceId: z.string().max(128).nullable().optional(),
-            metadata: z.any().optional(),
-            createdAt: z.string().optional(),
-          })
-        )
-        .max(500),
-    });
-
-    const parsed = bodySchema.parse(req.body);
     let recorded = 0;
-
     for (const ev of parsed.events) {
       const externalEventId = ev.id ? `${license.id}:${ev.id}` : null;
       if (externalEventId) {
@@ -210,20 +297,167 @@ publicLicenseRouter.post(
       recorded += 1;
     }
 
-    await prisma.clientLicense.update({
-      where: { id: license.id },
-      data: {
-        lastHeartbeatAt: new Date(),
-        ...(parsed.instanceUrl ? { lastInstanceUrl: parsed.instanceUrl } : {}),
-      },
-    });
-
     res.json({ success: true, recorded });
   })
 );
 
 // ==========================================
-// OKLIVA PANEL ADMIN API (/api/content/licenses)
+// 2) CENTRAL AI PROXY (/api/v1/ai) — Clients never hold AI API keys!
+// ==========================================
+
+publicAiProxyRouter.post(
+  '/chat',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = z
+      .object({
+        feature: z.enum(['aiAutoReply', 'aiAnalysis']).default('aiAutoReply'),
+        messages: z
+          .array(z.object({ role: z.enum(['system', 'user', 'assistant']), content: z.string() }))
+          .min(1),
+        jsonMode: z.boolean().optional(),
+        maxTokens: z.number().int().min(50).max(2000).optional(),
+        referenceType: z.string().optional(),
+        referenceId: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const quotaCheck =
+      body.feature === 'aiAutoReply'
+        ? { metric: 'AI_REPLY', quotaKey: 'aiRepliesLimit' }
+        : { metric: 'AI_TOKENS', quotaKey: 'aiTokensLimit' };
+
+    const license = await authenticateActiveLicense(req, res, body.feature, quotaCheck);
+    if (!license) return;
+
+    const result = await runCentralLlm({
+      messages: body.messages,
+      jsonMode: body.jsonMode,
+      maxTokens: body.maxTokens,
+    });
+
+    await Promise.all([
+      logCentralUsage(
+        license.id,
+        body.feature === 'aiAutoReply' ? 'AI_REPLY' : 'AI_ANALYSIS',
+        1,
+        'count',
+        body.referenceType,
+        body.referenceId
+      ),
+      logCentralUsage(license.id, 'AI_TOKENS', result.tokensUsed, 'tokens', body.referenceType, body.referenceId),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        text: result.text,
+        tokensUsed: result.tokensUsed,
+      },
+    });
+  })
+);
+
+publicAiProxyRouter.post(
+  '/transcribe',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = z
+      .object({
+        recordingUrl: z.string().url(),
+        language: z.string().max(10).optional(),
+        durationSec: z.number().min(0).optional(),
+        referenceId: z.string().optional(),
+      })
+      .parse(req.body);
+
+    const license = await authenticateActiveLicense(req, res, 'aiTranscript', {
+      metric: 'STT_MINUTES',
+      quotaKey: 'transcriptMinutesLimit',
+    });
+    if (!license) return;
+
+    const result = await runCentralTranscribe({
+      recordingUrl: body.recordingUrl,
+      language: body.language,
+    });
+
+    const durationMinutes = Math.max(0.5, Number(((body.durationSec || 60) / 60).toFixed(2)));
+    await logCentralUsage(license.id, 'STT_MINUTES', durationMinutes, 'minutes', 'CallLog', body.referenceId);
+
+    res.json({
+      success: true,
+      data: { ...result, durationMinutes },
+    });
+  })
+);
+
+// ==========================================
+// 3) CENTRAL WHATSAPP QR PROXY (/api/v1/whatsapp-qr) — Managed inside Okliva!
+// ==========================================
+
+publicWaQrProxyRouter.post(
+  '/connect',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    const forceReset = Boolean(req.body?.forceReset);
+    const data = await centralWaConnect(license, forceReset);
+    res.json({ success: true, data });
+  })
+);
+
+publicWaQrProxyRouter.get(
+  '/status',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    const data = await centralWaStatus(license);
+    res.json({ success: true, data });
+  })
+);
+
+publicWaQrProxyRouter.post(
+  '/disconnect',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    await centralWaDisconnect(license);
+    res.json({ success: true, data: { disconnected: true } });
+  })
+);
+
+publicWaQrProxyRouter.post(
+  '/send',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    const body = z.object({ to: z.string().min(5), text: z.string().min(1).max(4000) }).parse(req.body);
+    const sent = await centralWaSendText(license, body.to, body.text);
+    await logCentralUsage(license.id, 'WHATSAPP_QR_MESSAGE', 1, 'message', 'WhatsAppQR');
+    res.json({ success: true, data: sent });
+  })
+);
+
+publicWaQrProxyRouter.post(
+  '/messages',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    const limit = Math.min(150, Math.max(10, Number(req.body?.limit || 80)));
+    const records = await centralWaFetchMessages(license, limit);
+    res.json({ success: true, data: { records, instanceName: license.waInstanceName } });
+  })
+);
+
+// Internal webhook from Okliva's Evolution API → routes to the right clinic's CRM!
+publicWaQrProxyRouter.post('/evolution-webhook', (req: Request, res: Response) => {
+  res.sendStatus(200);
+  void forwardEvolutionWebhookToClient(req.body).catch((err) =>
+    console.warn('[okliva-hub] evolution webhook error:', err)
+  );
+});
+
+// ==========================================
+// 4) OKLIVA PANEL ADMIN API (/api/content/licenses)
 // ==========================================
 
 function panelAccessGuard(req: AuthRequest, res: Response, next: NextFunction) {
@@ -236,6 +470,29 @@ function panelAccessGuard(req: AuthRequest, res: Response, next: NextFunction) {
 panelLicenseRouter.use(authMiddleware);
 panelLicenseRouter.use(roleGuard('ADMIN'));
 panelLicenseRouter.use(panelAccessGuard);
+
+panelLicenseRouter.get(
+  '/hub-settings',
+  asyncHandler(async (_req: AuthRequest, res: Response) => {
+    const status = await getHubPublicStatus();
+    res.json({ success: true, data: status });
+  })
+);
+
+panelLicenseRouter.put(
+  '/hub-settings',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const data = z
+      .object({
+        aiProvider: z.enum(['openrouter', 'openai', 'gemini', 'anthropic']).optional(),
+        aiModel: z.string().trim().max(120).optional(),
+        config: z.record(z.any()).optional(),
+      })
+      .parse(req.body);
+    const updated = await saveHubSettings(data);
+    res.json({ success: true, data: updated });
+  })
+);
 
 const licensePayloadSchema = z.object({
   clientName: z.string().trim().min(2).max(200),
@@ -263,25 +520,15 @@ const licensePayloadSchema = z.object({
 panelLicenseRouter.get(
   '/',
   asyncHandler(async (_req: AuthRequest, res: Response) => {
-    const licenses = await prisma.clientLicense.findMany({
-      orderBy: { createdAt: 'desc' },
-    });
-
+    const licenses = await prisma.clientLicense.findMany({ orderBy: { createdAt: 'desc' } });
     const enriched = await Promise.all(
       licenses.map(async (lic) => ({
         ...lic,
-        entitlements: {
-          ...DEFAULT_ENTITLEMENTS,
-          ...((lic.entitlements && typeof lic.entitlements === 'object' ? lic.entitlements : {}) as Record<string, boolean>),
-        },
-        quotas: {
-          ...DEFAULT_QUOTAS,
-          ...((lic.quotas && typeof lic.quotas === 'object' ? lic.quotas : {}) as Record<string, number | null>),
-        },
+        entitlements: mergeEntitlements(lic.entitlements),
+        quotas: mergeQuotas(lic.quotas),
         monthlyUsage: await getMonthlyUsageSummary(lic.id),
       }))
     );
-
     res.json({ success: true, data: enriched });
   })
 );
@@ -308,7 +555,6 @@ panelLicenseRouter.post(
         quotas: { ...DEFAULT_QUOTAS, ...(data.quotas || {}) },
       },
     });
-
     res.status(201).json({
       success: true,
       data: { ...created, monthlyUsage: await getMonthlyUsageSummary(created.id) },
@@ -324,11 +570,7 @@ panelLicenseRouter.put(
 
     const data = licensePayloadSchema.partial().parse(req.body);
     const validUntil =
-      data.validUntil === undefined
-        ? existing.validUntil
-        : data.validUntil
-          ? new Date(data.validUntil)
-          : null;
+      data.validUntil === undefined ? existing.validUntil : data.validUntil ? new Date(data.validUntil) : null;
 
     const updated = await prisma.clientLicense.update({
       where: { id: existing.id },
@@ -343,24 +585,8 @@ panelLicenseRouter.put(
         ...(data.status !== undefined ? { status: data.status } : {}),
         validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null,
         ...(data.notes !== undefined ? { notes: data.notes || null } : {}),
-        ...(data.entitlements
-          ? {
-              entitlements: {
-                ...DEFAULT_ENTITLEMENTS,
-                ...((existing.entitlements as Record<string, boolean>) || {}),
-                ...data.entitlements,
-              },
-            }
-          : {}),
-        ...(data.quotas
-          ? {
-              quotas: {
-                ...DEFAULT_QUOTAS,
-                ...((existing.quotas as Record<string, number | null>) || {}),
-                ...data.quotas,
-              },
-            }
-          : {}),
+        ...(data.entitlements ? { entitlements: { ...mergeEntitlements(existing.entitlements), ...data.entitlements } } : {}),
+        ...(data.quotas ? { quotas: { ...mergeQuotas(existing.quotas), ...data.quotas } } : {}),
       },
     });
 
@@ -376,7 +602,6 @@ panelLicenseRouter.post(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const existing = await prisma.clientLicense.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ success: false, message: 'Lisans bulunamadı' });
-
     const updated = await prisma.clientLicense.update({
       where: { id: existing.id },
       data: { clientKey: generateClientKey(existing.productCode) },

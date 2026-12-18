@@ -26,7 +26,12 @@ import catalogRoutes from './routes/catalog';
 import clinicalRoutes from './routes/clinical';
 import messagingRoutes from './routes/messaging';
 import marketingRoutes, { publicMarketingRouter } from './routes/marketing';
-import { panelLicenseRouter, publicLicenseRouter } from './routes/licenseServer';
+import {
+  panelLicenseRouter,
+  publicAiProxyRouter,
+  publicLicenseRouter,
+  publicWaQrProxyRouter,
+} from './routes/licenseServer';
 import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
 import { startBlogAutomationJob } from './lib/blogAutomation';
@@ -49,7 +54,7 @@ app.use(
 );
 
 app.use('/api/public', cors({ origin: true }));
-app.use('/api/v1/licenses', cors({ origin: true }));
+app.use('/api/v1', cors({ origin: true }));
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -105,6 +110,8 @@ app.use('/api/messaging', messagingRoutes);
 app.use('/api/public/forms', publicFormsRouter);
 app.use('/api/public', publicMarketingRouter);
 app.use('/api/v1/licenses', publicLicenseRouter);
+app.use('/api/v1/ai', publicAiProxyRouter);
+app.use('/api/v1/whatsapp-qr', publicWaQrProxyRouter);
 app.use('/api/content/licenses', panelLicenseRouter);
 app.use('/api/content', marketingRoutes);
 
