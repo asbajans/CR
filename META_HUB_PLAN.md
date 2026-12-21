@@ -320,8 +320,8 @@ Mevcut santral AI altyapısı (`saatci-crm/backend/src/services/aiAgent.ts` + Ok
 ### Aşama 5 — Meta Developers Kurulumu & App Review
 - [x] Yasal sayfalar (`/gizlilik`, `/veri-silme`) ve Meta Data Deletion callback (`POST /api/v1/meta/data-deletion`)
 - [x] Tech Provider portfolyosu (**Crafters Group**, `business_id=174779996552435`) altında **Okliva** Meta App oluşturuldu (**App ID:** `2161511918067768`), App Settings > Basic ve OAuth Redirect URI (`https://okliva.com.tr/api/v1/meta/oauth/callback`) kaydedildi
-- [ ] **Embedded Signup Configuration ID** oluşturma + `1024×1024` App Icon yükleme
-- [ ] `CRDent` deploy + Okliva Panel'e App ID / App Secret / Verify Token girişi + Meta **Webhooks** (`https://okliva.com.tr/api/webhooks/meta`) doğrulama ve abonelik
+- [x] `1024×1024` App Icon kaydedildi ve **WhatsApp Embedded Signup Configuration ID** oluşturuldu (**Config ID:** `1972154377140450`, System User Access Token / süresiz, `whatsapp_business_management` + `whatsapp_business_messaging`)
+- [x] Deploy tamamlandıktan sonra Okliva Panel'e App ID / App Secret / Verify Token / Config ID girişi + Meta **Webhooks** (`https://okliva.com.tr/api/webhooks/meta`) doğrulama ve abonelik (`Page`: `leadgen`, `messages`, `messaging_postbacks`, `message_reactions`; `Instagram`: `messages`, `messaging_postbacks`, `message_reactions`, `messaging_seen`; `WhatsApp Business Account`: `messages`, `account_update`, `message_template_status_update`, `smb_message_echoes`) + **JS SDK Allowed Domain** (`https://okliva.com.tr/`) eklendi
 - [ ] Development Mode canlı uçtan uca test (`saatci-crm`)
 - [ ] Dalga 1 App Review başvurusu ve onay
 - [ ] Dalga 2 (`ads_management`) App Review başvurusu ve onay

@@ -81,7 +81,7 @@ export async function getHubRawConfig(bypassCache = false): Promise<HubResolvedC
       stored.metaEmbeddedSignupConfigId || process.env.META_EMBEDDED_SIGNUP_CONFIG_ID || ''
     ).trim(),
     metaHubPublicUrl: String(
-      stored.metaHubPublicUrl || process.env.META_HUB_PUBLIC_URL || process.env.PUBLIC_APP_URL || 'https://okliva.com.tr'
+      stored.metaHubPublicUrl || process.env.META_HUB_PUBLIC_URL || process.env.PUBLIC_SITE_URL || 'https://okliva.com.tr'
     )
       .trim()
       .replace(/\/+$/, ''),

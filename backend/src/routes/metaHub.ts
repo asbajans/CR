@@ -7,14 +7,18 @@ import { authenticateActiveLicense, logCentralUsage, mergeEntitlements } from '.
 import {
   completeMetaHubOAuthCallback,
   completeWhatsAppEmbeddedSignup,
+  createMetaHubDataset,
+  diagnoseMetaHubConnection,
   disconnectMetaHub,
   fetchMetaHubAdsOverview,
+  fetchMetaHubDatasets,
   getMetaHubConnectionStatus,
   mutateMetaHubAdEntity,
   selectMetaHubAssets,
   sendMetaHubCapiEvent,
   sendMetaHubMessage,
   startMetaHubOAuth,
+  syncMetaHubConversations,
   syncMetaHubLeads,
 } from '../services/metaHub';
 
@@ -103,6 +107,7 @@ publicMetaHubRouter.post(
         igAccountId: z.string().trim().nullable().optional(),
         adAccountId: z.string().trim().nullable().optional(),
         pixelId: z.string().trim().nullable().optional(),
+        autoCreateDataset: z.boolean().optional(),
       })
       .parse(req.body || {});
 
@@ -317,7 +322,70 @@ publicMetaHubRouter.get(
   })
 );
 
-// 13) Meta Data Deletion Callback (required for App Review)
+// 13) Live Datasets / Pixels discovery for selected ad account & portfolios
+publicMetaHubRouter.get(
+  '/datasets',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res);
+    if (!license) return;
+
+    const adAccountId = typeof req.query.adAccountId === 'string' ? req.query.adAccountId : undefined;
+    const data = await fetchMetaHubDatasets(license, adAccountId);
+    res.json({ success: true, data });
+  })
+);
+
+// 14) Create a new CRM Dataset (Pixel) under selected ad account
+publicMetaHubRouter.post(
+  '/datasets/create',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'metaLeadAdsCapi');
+    if (!license) return;
+
+    const body = z
+      .object({
+        adAccountId: z.string().trim().nullable().optional(),
+        name: z.string().trim().max(120).optional(),
+      })
+      .parse(req.body || {});
+
+    const data = await createMetaHubDataset(license, body);
+    res.json({ success: true, data });
+  })
+);
+
+// 15) Live Diagnostics (token, page subscription, IG access, conversations, dataset, webhook)
+publicMetaHubRouter.get(
+  '/diagnose',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res);
+    if (!license) return;
+
+    const data = await diagnoseMetaHubConnection(license);
+    res.json({ success: true, data });
+  })
+);
+
+// 16) Pull recent Instagram / Messenger conversations manually (verify & backfill)
+publicMetaHubRouter.post(
+  '/messages/sync',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'metaMessaging');
+    if (!license) return;
+
+    const body = z
+      .object({
+        platform: z.enum(['instagram', 'messenger', 'all']).default('all'),
+        limit: z.coerce.number().int().min(3).max(25).optional(),
+      })
+      .parse(req.body || {});
+
+    const data = await syncMetaHubConversations(license, body);
+    res.json({ success: true, data });
+  })
+);
+
+// 17) Meta Data Deletion Callback (required for App Review)
 publicMetaHubRouter.post(
   '/data-deletion',
   asyncHandler(async (req: Request, res: Response) => {
