@@ -8,6 +8,7 @@ import {
   Quote,
   Sparkles,
   Star,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
@@ -19,6 +20,7 @@ const navItems: Array<{ to: string; label: string; icon: LucideIcon; end?: boole
   { to: '/panel/deneyimler', label: 'Deneyimler', icon: Star },
   { to: '/panel/referanslar', label: 'Referanslar', icon: Quote },
   { to: '/panel/lisanslar', label: 'Lisanslar & Paketler', icon: KeyRound },
+  { to: '/panel/demo-talepleri', label: 'Demo Talepleri', icon: Users },
   { to: '/panel/ai', label: 'AI Studio', icon: Sparkles },
 ];
 

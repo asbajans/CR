@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
 export interface AuthRequest extends Request {
-  user?: { id: string; email: string; role: string };
+  user?: { id: string; email: string; role: string; isDemoSession?: boolean };
 }
 
 export const authMiddleware = (
@@ -24,7 +24,12 @@ export const authMiddleware = (
   }
 
   try {
-    const decoded = jwt.verify(token, secret) as { id: string; email: string; role: string };
+    const decoded = jwt.verify(token, secret) as {
+      id: string;
+      email: string;
+      role: string;
+      isDemoSession?: boolean;
+    };
     req.user = decoded;
     next();
   } catch {

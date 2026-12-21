@@ -3,6 +3,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { Badge, Button, Card, Empty, Field, Input, LoadingText, Modal, PageHeader, Select, Table } from '../../components/ui';
 import { LEAD_STATUS_LABEL, apiError, dateTime, money } from '../../lib/format';
+import { MetaHubPanel } from '../../components/admin/MetaHubPanel';
+import { AiAdsManagerPanel } from '../../components/admin/AiAdsManagerPanel';
+import { DemoLockBanner } from '../../components/DemoLockBanner';
 
 type Tab =
   | 'overview'
@@ -10,7 +13,9 @@ type Tab =
   | 'forms'
   | 'campaigns'
   | 'events'
-  | 'meta';
+  | 'meta'
+  | 'metaHub'
+  | 'aiAds';
 
 type ConfigField = {
   key: string;
@@ -27,6 +32,9 @@ const INTEGRATION_TYPES = [
   { value: 'META_MESSENGER', label: 'Facebook Messenger' },
   { value: 'INSTAGRAM_DM', label: 'Instagram DM' },
   { value: 'WHATSAPP', label: 'WhatsApp Cloud API' },
+  { value: 'TWILIO_SMS', label: 'SMS (Twilio)' },
+  { value: 'SMTP_EMAIL', label: 'E-posta (SMTP)' },
+  { value: 'PBX_ASTERISK', label: 'Santral Bağlantısı' },
   { value: 'GOOGLE_ADS', label: 'Google Ads' },
   { value: 'GA4', label: 'Google Analytics 4' },
   { value: 'TIKTOK_PIXEL', label: 'TikTok Pixel' },
@@ -71,6 +79,25 @@ const CONFIG_FIELDS: Record<string, ConfigField[]> = {
     { key: 'accessToken', label: 'Access Token', secret: true },
     { key: 'verifyToken', label: 'Webhook Doğrulama Anahtarı', secret: true },
     { key: 'campaignId', label: 'Varsayılan Kampanya', type: 'campaign' },
+  ],
+  TWILIO_SMS: [
+    { key: 'accountSid', label: 'Twilio Account SID', placeholder: 'AC...' },
+    { key: 'authToken', label: 'Twilio Auth Token', secret: true },
+    { key: 'fromNumber', label: 'Gönderici Numara', placeholder: '+90...' },
+  ],
+  SMTP_EMAIL: [
+    { key: 'host', label: 'SMTP Sunucu', placeholder: 'smtp.gmail.com' },
+    { key: 'port', label: 'Port', placeholder: '587' },
+    { key: 'user', label: 'Kullanıcı Adı' },
+    { key: 'pass', label: 'Şifre', secret: true },
+    { key: 'from', label: 'Gönderen Adresi', placeholder: 'bilgi@okliva.com.tr' },
+  ],
+  PBX_ASTERISK: [
+    { key: 'host', label: 'Santral Sunucu IP / Host', placeholder: '192.168.1.10' },
+    { key: 'port', label: 'Port', placeholder: '5038' },
+    { key: 'username', label: 'Kullanıcı Adı' },
+    { key: 'secret', label: 'Şifre', secret: true },
+    { key: 'context', label: 'Context', placeholder: 'from-internal' },
   ],
   GOOGLE_ADS: [
     { key: 'customerId', label: 'Müşteri ID', placeholder: '123-456-7890' },
@@ -213,6 +240,27 @@ export const IntegrationsPage: React.FC = () => {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const metaHub = params.get('metaHub');
+    if (metaHub) {
+      const message = params.get('message') || '';
+      setMetaNotice({
+        tone: metaHub === 'error' ? 'red' : 'green',
+        text:
+          message ||
+          (metaHub === 'select_assets'
+            ? 'Meta hesabı bağlandı. Lütfen kullanacağınız sayfa/reklam hesabını seçin.'
+            : metaHub === 'connected'
+              ? 'Okliva Meta Hub bağlantısı başarıyla tamamlandı.'
+              : 'Okliva Meta Hub bağlantısı kurulamadı.'),
+      });
+      setActiveTab('metaHub');
+      params.delete('metaHub');
+      params.delete('message');
+      const nextUrl = `${window.location.pathname}${params.size ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+      queryClient.invalidateQueries();
+      return;
+    }
     const meta = params.get('meta');
     if (!meta) return;
     const message = params.get('message') || '';
@@ -234,11 +282,13 @@ export const IntegrationsPage: React.FC = () => {
 
   const tabs: { key: Tab; label: string }[] = [
     { key: 'overview', label: 'Özet' },
+    { key: 'metaHub', label: 'Okliva Meta Hub' },
+    { key: 'aiAds', label: 'AI Reklam Yöneticisi' },
     { key: 'integrations', label: 'Entegrasyonlar' },
     { key: 'forms', label: 'Site Formları' },
     { key: 'campaigns', label: 'Kampanyalar' },
     { key: 'events', label: 'Olaylar' },
-    { key: 'meta', label: 'Meta Reklamlar' },
+    { key: 'meta', label: 'Meta Reklamlar (Yerel)' },
   ];
 
   const openIntegration = (item?: any) => {
@@ -527,6 +577,7 @@ export const IntegrationsPage: React.FC = () => {
         }
       />
 
+      <DemoLockBanner section="Entegrasyonlar" />
       <div className="border-b border-slate-200 bg-white rounded-t-xl">
         <nav className="flex flex-wrap gap-6 px-6">
           {tabs.map((tab) => (
@@ -1042,6 +1093,10 @@ export const IntegrationsPage: React.FC = () => {
           </Card>
         </div>
       )}
+
+      {activeTab === 'metaHub' && <MetaHubPanel />}
+
+      {activeTab === 'aiAds' && <AiAdsManagerPanel />}
 
       <Modal
         open={integrationModal.open}

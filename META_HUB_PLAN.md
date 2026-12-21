@@ -322,6 +322,7 @@ Mevcut santral AI altyapısı (`saatci-crm/backend/src/services/aiAgent.ts` + Ok
 - [x] Tech Provider portfolyosu (**Crafters Group**, `business_id=174779996552435`) altında **Okliva** Meta App oluşturuldu (**App ID:** `2161511918067768`), App Settings > Basic ve OAuth Redirect URI (`https://okliva.com.tr/api/v1/meta/oauth/callback`) kaydedildi
 - [x] `1024×1024` App Icon kaydedildi ve **WhatsApp Embedded Signup Configuration ID** oluşturuldu (**Config ID:** `1972154377140450`, System User Access Token / süresiz, `whatsapp_business_management` + `whatsapp_business_messaging`)
 - [x] Deploy tamamlandıktan sonra Okliva Panel'e App ID / App Secret / Verify Token / Config ID girişi + Meta **Webhooks** (`https://okliva.com.tr/api/webhooks/meta`) doğrulama ve abonelik (`Page`: `leadgen`, `messages`, `messaging_postbacks`, `message_reactions`; `Instagram`: `messages`, `messaging_postbacks`, `message_reactions`, `messaging_seen`; `WhatsApp Business Account`: `messages`, `account_update`, `message_template_status_update`, `smb_message_echoes`) + **JS SDK Allowed Domain** (`https://okliva.com.tr/`) eklendi
-- [ ] Development Mode canlı uçtan uca test (`saatci-crm`)
-- [ ] Dalga 1 App Review başvurusu ve onay
-- [ ] Dalga 2 (`ads_management`) App Review başvurusu ve onay
+- [x] Canlı `meta-devtools` MCP denetimi yapıldı (`Okliva` / `2161511918067768`, taslak `2161511978067762`) ve eksiksiz başvuru paketi oluşturuldu: [META_APP_REVIEW_PACK.md](file:///c:/Users/EXCALIBUR/Documents/CRDent/META_APP_REVIEW_PACK.md)
+- [ ] Development Mode canlı uçtan uca test (`saatci-crm`) ve `api_precheck` çağrıları *(detaylar `META_APP_REVIEW_PACK.md` Bölüm 2)*
+- [ ] Dalga 1 App Review başvurusu ve onay *(e-posta doğrulama, Dalga 2'lik 3 izni taslaktan çıkarma, `test_page`, screencast & form metinleri → `META_APP_REVIEW_PACK.md`)*
+- [ ] Dalga 2 (`ads_management`, `pages_manage_ads`, `Marketing API Access Tier`) App Review başvurusu ve onay

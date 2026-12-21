@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import jwt from 'jsonwebtoken';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
@@ -253,6 +254,22 @@ publicRouter.get(
   })
 );
 
+const demoEnterSchema = z.object({
+  name: z.string().trim().min(2, 'Ad soyad en az 2 karakter olmalıdır').max(120),
+  email: z.string().trim().email('Geçerli bir e-posta adresi girin').max(180),
+  phone: z.string().trim().min(7, 'Geçerli bir telefon numarası girin').max(30),
+  clinicName: z.string().trim().max(120).optional().nullable(),
+  role: z.enum(['ADMIN', 'DENTIST', 'CALL_CENTER', 'SALES', 'BANKO']).default('ADMIN'),
+});
+
+const DEMO_ROLE_LABELS: Record<string, string> = {
+  ADMIN: 'Yönetici',
+  CALL_CENTER: 'Çağrı Merkezi',
+  SALES: 'Satış Danışmanı',
+  BANKO: 'Banko / Tahsilat',
+  DENTIST: 'Doktor',
+};
+
 publicRouter.get(
   '/demo',
   asyncHandler(async (_req: Request, res: Response) => {
@@ -264,7 +281,7 @@ publicRouter.get(
     const [users, patients, appointments, leads, plans, invoices] = await Promise.all([
       prisma.user.findMany({
         where: { email: { in: emails } },
-        select: { email: true, name: true, role: true },
+        select: { role: true },
       }),
       prisma.patient.count(),
       prisma.appointment.count(),
@@ -273,20 +290,97 @@ publicRouter.get(
       prisma.invoice.count(),
     ]);
 
-    const byEmail = new Map(users.map((user) => [user.email, user]));
-    const accounts = DEMO_ACCOUNTS.flatMap((definition) => {
-      const user = byEmail.get(definition.email);
-      if (!user) return [];
-      return [{ label: definition.label, name: user.name, email: user.email, role: user.role }];
+    const existingRoles = new Set(users.map((u) => String(u.role)));
+    const roleOrder = ['ADMIN', 'CALL_CENTER', 'SALES', 'BANKO', 'DENTIST'];
+    const roles = roleOrder
+      .filter((role) => existingRoles.has(role))
+      .map((role) => ({ role, label: DEMO_ROLE_LABELS[role] || role }));
+
+    res.json({
+      success: true,
+      data: {
+        enabled: roles.length > 0,
+        requiresLeadForm: true,
+        roles,
+        totals: { patients, appointments, leads, plans, invoices },
+      },
+    });
+  })
+);
+
+publicRouter.post(
+  '/demo-enter',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!isFlagEnabled('DEMO_MODE_ENABLED')) {
+      return res.status(403).json({ success: false, message: 'Demo modu şu anda aktif değil' });
+    }
+
+    const data = demoEnterSchema.parse(req.body || {});
+    const emails = DEMO_ACCOUNTS.map((a) => a.email);
+    const candidates = await prisma.user.findMany({
+      where: { email: { in: emails } },
+      select: { id: true, name: true, email: true, role: true },
+    });
+
+    if (candidates.length === 0) {
+      return res.status(503).json({ success: false, message: 'Demo hesapları henüz hazırlanmadı' });
+    }
+
+    const demoUser =
+      candidates.find((u) => u.role === data.role) ||
+      candidates.find((u) => u.email === 'admin@crdent.com') ||
+      candidates[0];
+
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      return res.status(500).json({ success: false, message: 'Sunucu yapılandırması hatalı' });
+    }
+
+    const meta = requestMeta(req);
+    const lead = await prisma.demoAccessLead.create({
+      data: {
+        name: data.name,
+        email: data.email.toLowerCase(),
+        phone: data.phone,
+        clinicName: data.clinicName?.trim() || null,
+        roleUsed: demoUser.role,
+        demoEmail: demoUser.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      },
+    });
+
+    const expiresIn = (process.env.JWT_EXPIRE || '7d') as import('jsonwebtoken').SignOptions['expiresIn'];
+    const token = jwt.sign(
+      { id: demoUser.id, email: demoUser.email, role: demoUser.role, isDemoSession: true },
+      secret,
+      { expiresIn }
+    );
+
+    await recordAudit({
+      ...meta,
+      userId: demoUser.id,
+      userName: data.name,
+      userEmail: data.email.toLowerCase(),
+      role: demoUser.role,
+      action: 'DEMO_ENTER',
+      entity: 'demo',
+      entityId: lead.id,
+      statusCode: 200,
+      description: `Demo giriş talebi kaydedildi: ${data.name} (${data.email}) → ${demoUser.role}`,
     });
 
     res.json({
       success: true,
       data: {
-        enabled: accounts.length > 0,
-        password: process.env.DEMO_LOGIN_PASSWORD || '123456',
-        accounts,
-        totals: { patients, appointments, leads, plans, invoices },
+        user: {
+          id: demoUser.id,
+          name: demoUser.name,
+          email: demoUser.email,
+          role: demoUser.role,
+          demoRestricted: true,
+        },
+        token,
       },
     });
   })
@@ -841,6 +935,59 @@ adminRouter.post(
       description: `AI içerik üretildi: ${result.title}`,
     });
     res.json({ success: true, data: result });
+  })
+);
+
+// ---------- Admin: Demo Access Leads ----------
+
+adminRouter.get(
+  '/demo-leads',
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = String(req.query.q || '').trim();
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize) || 50));
+
+    const where: Record<string, unknown> = {};
+    if (q) {
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q, mode: 'insensitive' } },
+        { clinicName: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [items, total] = await Promise.all([
+      prisma.demoAccessLead.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      prisma.demoAccessLead.count({ where }),
+    ]);
+
+    res.json({ success: true, data: { items, total, page, pageSize } });
+  })
+);
+
+adminRouter.delete(
+  '/demo-leads/:id',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const existing = await prisma.demoAccessLead.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Demo kaydı bulunamadı' });
+    }
+    await prisma.demoAccessLead.delete({ where: { id: existing.id } });
+    await recordAudit({
+      ...auditInput(req),
+      action: 'DEMO_LEAD_DELETE',
+      entity: 'demo',
+      entityId: existing.id,
+      statusCode: 200,
+      description: `Demo talep kaydı silindi: ${existing.email}`,
+    });
+    res.json({ success: true, data: { deleted: true } });
   })
 );
 

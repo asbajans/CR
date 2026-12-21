@@ -102,6 +102,14 @@ enum IntegrationType {
   META_MESSENGER
   INSTAGRAM_DM
   WHATSAPP
+  WHATSAPP_QR
+  TWILIO_SMS
+  SMTP_EMAIL
+  PBX_ASTERISK
+  PBX_TWILIO
+  PBX_ZADARMA
+  AI_PROVIDER
+  OKLIVA_LICENSE
   GOOGLE_ADS
   GA4
   TIKTOK_PIXEL
@@ -129,6 +137,41 @@ enum MessagingChannelType {
   WHATSAPP
   MESSENGER
   INSTAGRAM
+  SMS
+  EMAIL
+  WEBCHAT
+}
+
+enum MessagingProvider {
+  META_CLOUD
+  OKLIVA_META_HUB
+  WA_QR_BRIDGE
+  TWILIO_SMS
+  SMTP_EMAIL
+  CUSTOM_WEBHOOK
+}
+
+enum ChannelSessionStatus {
+  IDLE
+  QR_READY
+  CONNECTING
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum CallDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CallStatus {
+  RINGING
+  IN_PROGRESS
+  COMPLETED
+  MISSED
+  FAILED
+  VOICEMAIL
 }
 
 enum ConversationStatus {
@@ -186,6 +229,7 @@ model User {
     backups             Backup[]
     assignedConversations Conversation[]   @relation("ConversationAssignee")
     sentMessages        Message[]          @relation("MessageSender")
+    handledCalls        CallLog[]          @relation("CallHandler")
 }
 
 model DentistProfile {
@@ -267,6 +311,7 @@ model Patient {
   toothFindings  ToothFinding[]
   contacts       Contact[]
   conversations  Conversation[]
+  callLogs       CallLog[]
 
   @@index([tariffId])
   @@index([dentistId])
@@ -419,6 +464,7 @@ model Lead {
   conversionEvents ConversionEvent[]
   contacts       Contact[]
   conversations  Conversation[]
+  callLogs       CallLog[]
 
   @@index([status])
   @@index([source])
@@ -1107,19 +1153,30 @@ model Backup {
 }
 
 model MessagingChannel {
-  id                String               @id @default(uuid()) @db.Uuid
-  type              MessagingChannelType
-  name              String
-  externalId        String
-  phoneNumber       String?
-  integrationId     String?              @db.Uuid
-  integration       Integration?         @relation(fields: [integrationId], references: [id], onDelete: SetNull)
-  defaultCampaignId String?              @db.Uuid
-  defaultCampaign   Campaign?            @relation(fields: [defaultCampaignId], references: [id], onDelete: SetNull)
-  autoCreateLead    Boolean              @default(true)
-  isActive          Boolean              @default(true)
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
+  id                 String               @id @default(uuid()) @db.Uuid
+  type               MessagingChannelType
+  provider           MessagingProvider    @default(META_CLOUD)
+  name               String
+  externalId         String
+  phoneNumber        String?
+  sessionId          String?
+  sessionStatus      ChannelSessionStatus @default(IDLE)
+  lastConnectedAt    DateTime?
+  lastDisconnectedAt DateTime?
+  lastSyncAt         DateTime?
+  qrCode             String?
+  qrUpdatedAt        DateTime?
+  aiAutoReply        Boolean              @default(false)
+  aiPrompt           String?
+  config             Json?
+  integrationId      String?              @db.Uuid
+  integration        Integration?         @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  defaultCampaignId  String?              @db.Uuid
+  defaultCampaign    Campaign?            @relation(fields: [defaultCampaignId], references: [id], onDelete: SetNull)
+  autoCreateLead     Boolean              @default(true)
+  isActive           Boolean              @default(true)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
   conversations     Conversation[]
 
@@ -1127,6 +1184,8 @@ model MessagingChannel {
   @@index([integrationId])
   @@index([defaultCampaignId])
   @@index([isActive])
+  @@index([provider])
+  @@index([sessionId])
 }
 
 model Contact {
@@ -1181,11 +1240,20 @@ model Conversation {
   lead               Lead?              @relation(fields: [leadId], references: [id], onDelete: SetNull)
   patientId          String?            @db.Uuid
   patient            Patient?           @relation(fields: [patientId], references: [id], onDelete: SetNull)
-  lastMessageAt      DateTime?
-  lastMessagePreview String?
-  unreadCount        Int                @default(0)
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  lastMessageAt       DateTime?
+  lastMessagePreview  String?
+  unreadCount         Int                @default(0)
+  aiAutoReply         Boolean?
+  aiPausedUntil       DateTime?
+  needsHumanAttention Boolean            @default(false)
+  aiHandoffReason     String?
+  aiSummary           String?
+  aiSentiment         String?
+  aiIntent            String?
+  aiScore             Int?
+  aiAnalyzedAt        DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   messages Message[]
 
@@ -1210,6 +1278,9 @@ model Message {
   mediaUrl       String?
   status         MessageStatus      @default(RECEIVED)
   error          String?
+  retryCount     Int                @default(0)
+  nextRetryAt    DateTime?
+  sentByAi       Boolean            @default(false)
   sentById       String?            @db.Uuid
   sentBy         User?              @relation("MessageSender", fields: [sentById], references: [id], onDelete: SetNull)
   sentAt         DateTime           @default(now())
@@ -1219,6 +1290,7 @@ model Message {
   @@index([conversationId, sentAt])
   @@index([status])
   @@index([sentAt])
+  @@index([status, nextRetryAt])
 }
 
 enum BlogPostStatus {
@@ -1428,4 +1500,141 @@ model ClientMetaWebhookDelivery {
 
   @@index([licenseId, createdAt])
   @@index([status])
+}
+
+model CallLog {
+  id                 String        @id @default(uuid()) @db.Uuid
+  externalCallId     String?       @unique
+  provider           String        @default("ASTERISK")
+  direction          CallDirection @default(INBOUND)
+  status             CallStatus    @default(RINGING)
+  fromNumber         String
+  toNumber           String?
+  extension          String?
+  routingMode        String        @default("pbx")
+  startedAt          DateTime      @default(now())
+  answeredAt         DateTime?
+  endedAt            DateTime?
+  durationSec        Int           @default(0)
+  recordingUrl       String?
+  transcriptText     String?
+  transcriptSegments Json?
+  transcriptStatus   String        @default("NONE")
+  aiSummary          String?
+  aiSentiment        String?
+  aiIntent           String?
+  aiScore            Int?
+  aiSuggestedAction  String?
+  aiAnalysis         Json?
+  aiAnalyzedAt       DateTime?
+  leadId             String?       @db.Uuid
+  lead               Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  patientId          String?       @db.Uuid
+  patient            Patient?      @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  handledById        String?       @db.Uuid
+  handledBy          User?         @relation("CallHandler", fields: [handledById], references: [id], onDelete: SetNull)
+  notes              String?
+  rawPayload         Json?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@index([fromNumber])
+  @@index([status])
+  @@index([startedAt])
+  @@index([leadId])
+  @@index([patientId])
+  @@index([handledById])
+}
+
+model LicenseConfig {
+  id             String    @id @default(uuid()) @db.Uuid
+  productCode    String    @default("CRDENT")
+  panelUrl       String    @default("https://okliva.com.tr/panel")
+  apiBaseUrl     String    @default("https://okliva.com.tr/api/v1")
+  clientKeyEnc   String?
+  clientKeyHint  String?
+  clientName     String?
+  planCode       String?
+  planName       String?
+  status         String    @default("UNCONFIGURED")
+  entitlements   Json?
+  quotas         Json?
+  usageSnapshot  Json?
+  validUntil     DateTime?
+  lastVerifiedAt DateTime?
+  lastError      String?
+  signatureValid Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model UsageMeterEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  metric         String
+  quantity       Decimal   @default(1)
+  unit           String    @default("count")
+  referenceType  String?
+  referenceId    String?
+  metadata       Json?
+  syncedToOkliva Boolean   @default(false)
+  syncedAt       DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([metric, createdAt])
+  @@index([syncedToOkliva, createdAt])
+}
+
+model ClinicAutomationSettings {
+  id                    String   @id @default(uuid()) @db.Uuid
+  key                   String   @unique @default("default")
+  metaHubMode           String   @default("LOCAL") // LOCAL | DUAL | HUB
+  metaHubTestEventCode  String?
+  aiDebounceSeconds     Int      @default(5)
+  aiTakeoverHours       Int      @default(4)
+  aiWorkingHoursStart   String   @default("09:00")
+  aiWorkingHoursEnd     String   @default("19:00")
+  aiAfterHoursPrompt    String?
+  aiAdsMaxDailyBudget   Decimal? @default(5000)
+  aiAdsMaxBudgetStepPct Int      @default(30)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model AdRecommendation {
+  id                 String    @id @default(uuid()) @db.Uuid
+  campaignExternalId String?
+  adsetExternalId    String?
+  adExternalId       String?
+  entityType         String    @default("campaign") // campaign | adset | ad
+  entityName         String
+  actionType         String    // PAUSE_ENTITY | ENABLE_ENTITY | INCREASE_BUDGET | DECREASE_BUDGET | NEW_CREATIVE | AUDIENCE_NOTE
+  title              String
+  rationale          String
+  suggestedChanges   Json?
+  currentMetrics     Json?
+  status             String    @default("PENDING") // PENDING | APPLIED | DISMISSED | FAILED
+  appliedById        String?   @db.Uuid
+  appliedAt          DateTime?
+  applyError         String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([campaignExternalId])
+}
+
+model DemoAccessLead {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String
+  email      String
+  phone      String
+  clinicName String?
+  roleUsed   String   @default("ADMIN")
+  demoEmail  String?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([email])
 }

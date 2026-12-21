@@ -3,21 +3,34 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard, AuthRequest } from '../middleware/auth';
+import { blockExternalInDemo } from '../lib/demoGuard';
 import { prisma } from '../lib/prisma';
 import { nextHastaNo } from '../lib/serial';
 import { logConversionEvent } from '../lib/tracking';
 import {
   findPatientByPhone,
+  ingestMessage,
   isMessagingEnabled,
   lastTenDigits,
-  sendGraphMessage,
   syncChannelsFromIntegrations,
 } from '../lib/messaging';
 import { diagnoseMessaging, refreshMessagingSubscriptions } from '../lib/messagingSetup';
+import { dispatchChannelMessage, flushQueuedMessages } from '../services/channelProviders';
+import {
+  checkBridgeHealth,
+  disconnectWaQrSession,
+  ensureQuickWaQrChannel,
+  fetchRecentBridgeMessages,
+  getWaQrSessionStatus,
+  startOrReconnectWaQrSession,
+} from '../services/whatsappQr';
+import { analyzeConversationWithAi, cancelPendingAutoReply, generateConversationAiReply } from '../services/aiAgent';
+import { getAutomationSettings } from '../services/metaHubClient';
 
 const router = Router();
 
-const channelTypeEnum = z.enum(['WHATSAPP', 'MESSENGER', 'INSTAGRAM']);
+const channelTypeEnum = z.enum(['WHATSAPP', 'MESSENGER', 'INSTAGRAM', 'SMS', 'EMAIL', 'WEBCHAT']);
+const providerEnum = z.enum(['META_CLOUD', 'OKLIVA_META_HUB', 'WA_QR_BRIDGE', 'TWILIO_SMS', 'SMTP_EMAIL', 'CUSTOM_WEBHOOK']);
 const conversationStatusEnum = z.enum(['OPEN', 'PENDING', 'CLOSED']);
 const conversionTypeEnum = z.enum([
   'LEAD_CREATED',
@@ -29,10 +42,13 @@ const conversionTypeEnum = z.enum([
   'PAYMENT_RECEIVED',
 ]);
 
-const INTEGRATION_TYPE_BY_CHANNEL: Record<string, string> = {
-  WHATSAPP: 'WHATSAPP',
-  MESSENGER: 'META_MESSENGER',
-  INSTAGRAM: 'INSTAGRAM_DM',
+const INTEGRATION_TYPE_BY_CHANNEL: Record<string, string[]> = {
+  WHATSAPP: ['WHATSAPP', 'WHATSAPP_QR'],
+  MESSENGER: ['META_MESSENGER'],
+  INSTAGRAM: ['INSTAGRAM_DM'],
+  SMS: ['TWILIO_SMS'],
+  EMAIL: ['SMTP_EMAIL'],
+  WEBCHAT: ['CUSTOM_WEBHOOK'],
 };
 
 const conversationInclude = {
@@ -40,9 +56,13 @@ const conversationInclude = {
     select: {
       id: true,
       type: true,
+      provider: true,
       name: true,
       externalId: true,
       phoneNumber: true,
+      sessionId: true,
+      sessionStatus: true,
+      aiAutoReply: true,
       isActive: true,
       autoCreateLead: true,
     },
@@ -89,9 +109,13 @@ const convertPatientSchema = z.object({
 
 const channelSchema = z.object({
   type: channelTypeEnum,
+  provider: providerEnum.optional(),
   name: z.string().trim().min(2),
   externalId: z.string().trim().min(1),
   phoneNumber: z.string().trim().optional().nullable(),
+  sessionId: z.string().trim().optional().nullable(),
+  aiAutoReply: z.boolean().optional(),
+  aiPrompt: z.string().max(4000).optional().nullable(),
   integrationId: z.string().uuid().optional().nullable(),
   defaultCampaignId: z.string().uuid().optional().nullable(),
   autoCreateLead: z.boolean().optional(),
@@ -107,7 +131,8 @@ async function validateChannelIntegration(type: string, integrationId?: string |
     select: { id: true, type: true, isActive: true },
   });
   if (!integration) return 'Entegrasyon bulunamadı';
-  if (integration.type !== (INTEGRATION_TYPE_BY_CHANNEL[type] as any)) {
+  const allowed = INTEGRATION_TYPE_BY_CHANNEL[type] || [];
+  if (!allowed.includes(String(integration.type))) {
     return 'Seçilen entegrasyon kanal türüyle uyuşmuyor';
   }
   return null;
@@ -147,6 +172,7 @@ router.get(
 router.post(
   '/actions/subscribe',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (_req: AuthRequest, res: Response) => {
     const data = await refreshMessagingSubscriptions();
     res.json({ success: true, data });
@@ -161,6 +187,7 @@ router.get(
         q: z.string().trim().optional(),
         status: conversationStatusEnum.optional(),
         channelType: channelTypeEnum.optional(),
+        channelId: z.string().uuid().optional(),
         unread: z.enum(['0', '1']).optional(),
         page: z.coerce.number().int().min(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).optional(),
@@ -170,7 +197,8 @@ router.get(
     const where: Prisma.ConversationWhereInput = {};
     if (params.status) where.status = params.status;
     if (params.unread === '1') where.unreadCount = { gt: 0 };
-    if (params.channelType) where.channel = { is: { type: params.channelType } };
+    if (params.channelId) where.channelId = params.channelId;
+    else if (params.channelType) where.channel = { is: { type: params.channelType } };
 
     if (params.q) {
       const q = params.q;
@@ -330,6 +358,15 @@ router.get(
           lastMessageAt: conversation.lastMessageAt,
           lastMessagePreview: conversation.lastMessagePreview,
           externalThreadId: conversation.externalThreadId,
+          aiAutoReply: conversation.aiAutoReply,
+          aiPausedUntil: conversation.aiPausedUntil,
+          needsHumanAttention: conversation.needsHumanAttention,
+          aiHandoffReason: conversation.aiHandoffReason,
+          aiSummary: conversation.aiSummary,
+          aiSentiment: conversation.aiSentiment,
+          aiIntent: conversation.aiIntent,
+          aiScore: conversation.aiScore,
+          aiAnalyzedAt: conversation.aiAnalyzedAt,
           channel: conversation.channel,
           assignedTo: conversation.assignedTo,
         },
@@ -359,6 +396,9 @@ router.patch(
       .object({
         status: conversationStatusEnum.optional(),
         assignedToId: z.string().uuid().nullable().optional(),
+        aiAutoReply: z.boolean().nullable().optional(),
+        needsHumanAttention: z.boolean().optional(),
+        resumeAi: z.boolean().optional(),
       })
       .parse(req.body);
 
@@ -372,6 +412,16 @@ router.patch(
       data: {
         ...(data.status ? { status: data.status } : {}),
         ...(data.assignedToId !== undefined ? { assignedToId: data.assignedToId } : {}),
+        ...(data.aiAutoReply !== undefined ? { aiAutoReply: data.aiAutoReply } : {}),
+        ...(data.needsHumanAttention !== undefined ? { needsHumanAttention: data.needsHumanAttention } : {}),
+        ...(data.resumeAi
+          ? {
+              aiPausedUntil: null,
+              needsHumanAttention: false,
+              aiHandoffReason: null,
+              aiAutoReply: true,
+            }
+          : {}),
       },
       include: conversationInclude,
     });
@@ -381,6 +431,7 @@ router.patch(
 
 router.post(
   '/conversations/:id/messages',
+  blockExternalInDemo,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = z.object({ text: z.string().trim().min(1).max(4000) }).parse(req.body);
     const conversation = await prisma.conversation.findUnique({
@@ -407,7 +458,7 @@ router.post(
     });
 
     try {
-      const sent = await sendGraphMessage({
+      const sent = await dispatchChannelMessage({
         channel: conversation.channel,
         recipientId: conversation.externalThreadId,
         text: data.text,
@@ -416,19 +467,34 @@ router.post(
         where: { id: outbound.id },
         data: {
           externalId: sent.externalId,
-          status: 'SENT',
-          error: null,
+          status: sent.status,
+          error: sent.note || null,
+          nextRetryAt: sent.status === 'QUEUED' ? new Date(Date.now() + 20_000) : null,
           rawPayload: (sent.response as Prisma.InputJsonValue | undefined) ?? undefined,
         },
       });
+      cancelPendingAutoReply(conversation.id);
+      const autoSettings = await getAutomationSettings().catch(() => ({ aiTakeoverHours: 4 }));
+      const pauseUntil =
+        autoSettings.aiTakeoverHours > 0
+          ? new Date(Date.now() + autoSettings.aiTakeoverHours * 3600_000)
+          : null;
       await prisma.conversation.update({
         where: { id: conversation.id },
         data: {
           lastMessageAt: new Date(),
           lastMessagePreview: data.text.slice(0, 160),
+          needsHumanAttention: false,
+          aiHandoffReason: null,
+          ...(pauseUntil ? { aiPausedUntil: pauseUntil } : {}),
         },
       });
-      return res.status(201).json({ success: true, data: message });
+      return res.status(sent.status === 'QUEUED' ? 202 : 201).json({
+        success: true,
+        queued: sent.status === 'QUEUED',
+        note: sent.note,
+        data: message,
+      });
     } catch (error) {
       const message = await prisma.message.update({
         where: { id: outbound.id },
@@ -687,6 +753,7 @@ router.get(
 router.post(
   '/channels',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = channelSchema.parse(req.body);
     const integrationError = await validateChannelIntegration(data.type, data.integrationId);
@@ -698,9 +765,13 @@ router.post(
       const channel = await prisma.messagingChannel.create({
         data: {
           type: data.type,
+          provider: data.provider || (data.type === 'SMS' ? 'TWILIO_SMS' : data.type === 'EMAIL' ? 'SMTP_EMAIL' : 'META_CLOUD'),
           name: data.name,
           externalId: data.externalId,
           phoneNumber: data.phoneNumber || null,
+          sessionId: data.sessionId || (data.provider === 'WA_QR_BRIDGE' ? data.externalId : null),
+          aiAutoReply: data.aiAutoReply ?? false,
+          aiPrompt: data.aiPrompt || null,
           integrationId: data.integrationId || null,
           defaultCampaignId: data.defaultCampaignId || null,
           autoCreateLead: data.autoCreateLead ?? true,
@@ -723,6 +794,7 @@ router.post(
 router.patch(
   '/channels/:id',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = channelUpdateSchema.parse(req.body);
     const existing = await prisma.messagingChannel.findUnique({ where: { id: req.params.id } });
@@ -745,9 +817,13 @@ router.patch(
         where: { id: existing.id },
         data: {
           ...(data.type ? { type: data.type } : {}),
+          ...(data.provider ? { provider: data.provider } : {}),
           ...(data.name !== undefined ? { name: data.name } : {}),
           ...(data.externalId !== undefined ? { externalId: data.externalId } : {}),
           ...(data.phoneNumber !== undefined ? { phoneNumber: data.phoneNumber || null } : {}),
+          ...(data.sessionId !== undefined ? { sessionId: data.sessionId || null } : {}),
+          ...(data.aiAutoReply !== undefined ? { aiAutoReply: data.aiAutoReply } : {}),
+          ...(data.aiPrompt !== undefined ? { aiPrompt: data.aiPrompt || null } : {}),
           ...(data.integrationId !== undefined ? { integrationId: data.integrationId } : {}),
           ...(data.defaultCampaignId !== undefined
             ? { defaultCampaignId: data.defaultCampaignId }
@@ -772,6 +848,7 @@ router.patch(
 router.delete(
   '/channels/:id',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const conversationCount = await prisma.conversation.count({
       where: { channelId: req.params.id },
@@ -790,9 +867,198 @@ router.delete(
 router.post(
   '/channels/sync',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (_req: AuthRequest, res: Response) => {
     const channels = await syncChannelsFromIntegrations();
     res.json({ success: true, data: channels });
+  })
+);
+
+// One-click WhatsApp QR (zero config — managed centrally by Okliva)
+router.get(
+  '/whatsapp-qr/quick-status',
+  asyncHandler(async (_req: AuthRequest, res: Response) => {
+    const session = await getWaQrSessionStatus();
+    res.json({ success: true, data: session });
+  })
+);
+
+router.post(
+  '/whatsapp-qr/quick-connect',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const session = await startOrReconnectWaQrSession({ forceReset: Boolean(req.body?.forceReset) });
+    res.json({ success: true, data: session });
+  })
+);
+
+router.post(
+  '/whatsapp-qr/quick-disconnect',
+  roleGuard('ADMIN'),
+  blockExternalInDemo,
+  asyncHandler(async (_req: AuthRequest, res: Response) => {
+    await disconnectWaQrSession();
+    res.json({ success: true, data: { disconnected: true } });
+  })
+);
+
+router.post(
+  '/whatsapp-qr/quick-sync',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const channel = await ensureQuickWaQrChannel();
+    const limit = Math.min(150, Math.max(20, Number(req.body?.limit || 80)));
+    const pulled = await fetchRecentBridgeMessages(channel, limit);
+    let imported = 0;
+    let duplicates = 0;
+    for (const item of pulled) {
+      const result = await ingestMessage({
+        channelType: 'WHATSAPP',
+        channelExternalId: channel.externalId,
+        senderId: item.senderId,
+        senderName: item.senderName,
+        externalId: item.externalId || null,
+        direction: item.direction,
+        kind: item.kind,
+        body: item.body,
+        mediaUrl: item.mediaUrl || null,
+        timestamp: item.timestamp,
+        rawPayload: item.rawPayload,
+      });
+      if (result) {
+        if (result.duplicate) duplicates += 1;
+        else imported += 1;
+      }
+    }
+    await prisma.messagingChannel.update({ where: { id: channel.id }, data: { lastSyncAt: new Date() } });
+    const flushed = await flushQueuedMessages(channel.id);
+    res.json({ success: true, data: { pulled: pulled.length, imported, duplicates, flushed } });
+  })
+);
+
+// WhatsApp QR Bridge session management (Evolution API — lossless session)
+router.get(
+  '/whatsapp-qr/health',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  asyncHandler(async (_req: AuthRequest, res: Response) => {
+    const health = await checkBridgeHealth();
+    res.json({ success: true, data: health });
+  })
+);
+
+router.post(
+  '/channels/:id/qr/connect',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const forceReset = Boolean(req.body?.forceReset);
+    const session = await startOrReconnectWaQrSession({
+      channelId: req.params.id,
+      forceReset,
+    });
+    res.json({ success: true, data: session });
+  })
+);
+
+router.get(
+  '/channels/:id/qr/status',
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const session = await getWaQrSessionStatus(req.params.id);
+    res.json({ success: true, data: session });
+  })
+);
+
+router.post(
+  '/channels/:id/qr/disconnect',
+  roleGuard('ADMIN'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    await disconnectWaQrSession(req.params.id);
+    res.json({ success: true, data: { disconnected: true } });
+  })
+);
+
+router.post(
+  '/channels/:id/qr/sync',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const channel = await prisma.messagingChannel.findUnique({ where: { id: req.params.id } });
+    if (!channel) return res.status(404).json({ success: false, message: 'Kanal bulunamadı' });
+
+    const limit = Math.min(200, Math.max(20, Number(req.body?.limit || 100)));
+    const pulled = await fetchRecentBridgeMessages(channel, limit);
+    let imported = 0;
+    let duplicates = 0;
+
+    for (const item of pulled) {
+      const result = await ingestMessage({
+        channelType: 'WHATSAPP',
+        channelExternalId: channel.externalId,
+        senderId: item.senderId,
+        senderName: item.senderName,
+        externalId: item.externalId || null,
+        direction: item.direction,
+        kind: item.kind,
+        body: item.body,
+        mediaUrl: item.mediaUrl || null,
+        timestamp: item.timestamp,
+        rawPayload: item.rawPayload,
+      });
+      if (result) {
+        if (result.duplicate) duplicates += 1;
+        else imported += 1;
+      }
+    }
+
+    await prisma.messagingChannel.update({
+      where: { id: channel.id },
+      data: { lastSyncAt: new Date() },
+    });
+
+    const flushed = await flushQueuedMessages(channel.id);
+    res.json({
+      success: true,
+      data: { pulled: pulled.length, imported, duplicates, flushed },
+    });
+  })
+);
+
+router.post(
+  '/outbox/flush',
+  roleGuard('ADMIN', 'CALL_CENTER'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const channelId = req.body?.channelId ? String(req.body.channelId) : undefined;
+    const result = await flushQueuedMessages(channelId);
+    res.json({ success: true, data: result });
+  })
+);
+
+// AI Assistant endpoints for conversations
+router.post(
+  '/conversations/:id/ai-reply',
+  roleGuard('ADMIN', 'CALL_CENTER', 'SALES'),
+  blockExternalInDemo,
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const sendNow = Boolean(req.body?.sendNow);
+    const result = await generateConversationAiReply({
+      conversationId: req.params.id,
+      sendNow,
+      userId: req.user?.id || null,
+    });
+    res.json({ success: true, data: result });
+  })
+);
+
+router.post(
+  '/conversations/:id/ai-analyze',
+  roleGuard('ADMIN', 'CALL_CENTER', 'SALES'),
+  asyncHandler(async (req: AuthRequest, res: Response) => {
+    const analysis = await analyzeConversationWithAi(req.params.id);
+    res.json({ success: true, data: analysis });
   })
 );
 

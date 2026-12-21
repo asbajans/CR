@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Prisma, TrackingStatus } from '@prisma/client';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { authMiddleware, roleGuard } from '../middleware/auth';
+import { blockExternalInDemo } from '../lib/demoGuard';
 import { prisma } from '../lib/prisma';
 import { decryptConfig, encryptConfig, mergeSecrets, redactConfig } from '../lib/secrets';
 import { syncMetaCampaigns, syncMetaLeads } from '../lib/meta';
@@ -28,6 +29,14 @@ const integrationTypeEnum = z.enum([
   'META_MESSENGER',
   'INSTAGRAM_DM',
   'WHATSAPP',
+  'WHATSAPP_QR',
+  'TWILIO_SMS',
+  'SMTP_EMAIL',
+  'PBX_ASTERISK',
+  'PBX_TWILIO',
+  'PBX_ZADARMA',
+  'AI_PROVIDER',
+  'OKLIVA_LICENSE',
   'GOOGLE_ADS',
   'GA4',
   'TIKTOK_PIXEL',
@@ -48,6 +57,14 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   META_MESSENGER: ['pageId', 'pageAccessToken'],
   INSTAGRAM_DM: ['accountId', 'accessToken'],
   WHATSAPP: ['phoneNumberId', 'accessToken'],
+  WHATSAPP_QR: ['baseUrl'],
+  TWILIO_SMS: ['accountSid', 'authToken', 'fromNumber'],
+  SMTP_EMAIL: ['host', 'user', 'pass'],
+  PBX_ASTERISK: ['host', 'username', 'secret'],
+  PBX_TWILIO: ['accountSid', 'authToken'],
+  PBX_ZADARMA: ['apiKey', 'secret'],
+  AI_PROVIDER: ['provider', 'apiKey'],
+  OKLIVA_LICENSE: ['clientKey'],
   GOOGLE_ADS: ['customerId', 'conversionActionId'],
   GA4: ['measurementId', 'apiSecret'],
   TIKTOK_PIXEL: ['pixelId', 'accessToken'],
@@ -152,6 +169,7 @@ router.get(
 
 router.post(
   '/meta/auto-setup',
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const data = z
       .object({
@@ -216,6 +234,7 @@ router.get(
 
 router.post(
   '/',
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const data = integrationSchema.parse(req.body);
     const config = data.config || {};
@@ -245,6 +264,7 @@ router.post(
 
 router.patch(
   '/:id',
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const data = z
       .object({
@@ -289,6 +309,7 @@ router.patch(
 
 router.delete(
   '/:id',
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     await prisma.integration.delete({ where: { id: req.params.id } });
     res.json({ success: true, data: { deleted: true } });
@@ -297,6 +318,7 @@ router.delete(
 
 router.post(
   '/:id/test',
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const integration = await prisma.integration.findUnique({ where: { id: req.params.id } });
     if (!integration) {
@@ -336,6 +358,7 @@ router.post(
 router.post(
   '/meta/sync-campaigns',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const data = z
       .object({
@@ -379,6 +402,7 @@ router.post(
 router.post(
   '/meta/sync-leads',
   roleGuard('ADMIN'),
+  blockExternalInDemo,
   asyncHandler(async (req: Request, res: Response) => {
     const data = z
       .object({

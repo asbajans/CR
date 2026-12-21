@@ -7,6 +7,7 @@ import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { isPanelEmailAllowed } from '../lib/panelAccess';
+import { isDemoRestrictedUser } from '../lib/demoGuard';
 
 const router = Router();
 
@@ -140,9 +141,19 @@ router.post(
       statusCode: 200,
       description: 'Kullanıcı giriş yaptı',
     });
+    const demoRestricted = isDemoRestrictedUser({ email: user.email, isDemoSession: false });
     res.json({
       success: true,
-      data: { user: { id: user.id, name: user.name, email: user.email, role: user.role }, token },
+      data: {
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          demoRestricted,
+        },
+        token,
+      },
     });
   })
 );
@@ -158,7 +169,11 @@ router.get(
     if (!user) {
       return res.status(404).json({ success: false, message: 'Kullanıcı bulunamadı' });
     }
-    res.json({ success: true, data: user });
+    const demoRestricted = isDemoRestrictedUser({
+      email: user.email,
+      isDemoSession: req.user?.isDemoSession,
+    });
+    res.json({ success: true, data: { ...user, demoRestricted } });
   })
 );
 

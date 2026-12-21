@@ -118,6 +118,19 @@ export type AiGenerateResult = {
   metaDescription: string;
 };
 
+export type DemoAccessLead = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  clinicName: string | null;
+  roleUsed: string;
+  demoEmail: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+};
+
 export type AiGenerateInput = {
   type: 'BLOG' | 'SOCIAL' | 'GENERAL';
   topic: string;

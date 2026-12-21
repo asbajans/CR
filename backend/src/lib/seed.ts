@@ -37,7 +37,25 @@ async function ensureInitialAdmin() {
   console.log(`[bootstrap] İlk yönetici hesabı oluşturuldu: ${email}`);
 }
 
+async function ensureMetaReviewer() {
+  const email = process.env.META_REVIEWER_EMAIL?.trim().toLowerCase();
+  const password = process.env.META_REVIEWER_PASSWORD;
+  if (!email || !password) return;
+  if (password.length < 8) {
+    console.warn('[bootstrap] META_REVIEWER_PASSWORD en az 8 karakter olmalıdır, atlandı.');
+    return;
+  }
+  const passwordHash = await bcrypt.hash(password, 12);
+  await prisma.user.upsert({
+    where: { email },
+    update: { password: passwordHash, role: 'ADMIN' },
+    create: { name: 'Meta App Reviewer', email, password: passwordHash, role: 'ADMIN' },
+  });
+  console.log(`[bootstrap] Meta reviewer hesabı hazır: ${email}`);
+}
+
 export async function bootstrapDatabase() {
   await ensurePaymentMethods();
   await ensureInitialAdmin();
+  await ensureMetaReviewer();
 }

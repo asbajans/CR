@@ -189,6 +189,11 @@ export const TopBar: React.FC<{ user: any; onMenuClick?: () => void }> = ({ user
               🎓 Eğitici
             </Link>
             <div className="hidden md:flex items-center gap-2 text-sm text-slate-600">
+              {user?.demoRestricted && (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold">
+                  Demo Modu
+                </span>
+              )}
               <span className="font-medium">{user?.name}</span>
               <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-xs font-bold">
                 {ROLE_LABEL[user?.role] || user?.role}

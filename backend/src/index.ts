@@ -33,6 +33,9 @@ import {
   publicWaQrProxyRouter,
 } from './routes/licenseServer';
 import { publicMetaHubRouter } from './routes/metaHub';
+import telephonyRoutes from './routes/telephony';
+import licenseRoutes from './routes/license';
+import metaHubClientRoutes from './routes/metaHubClient';
 import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
 import { startBlogAutomationJob } from './lib/blogAutomation';
@@ -108,6 +111,9 @@ app.use('/api/tariffs', tariffRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/clinical', clinicalRoutes);
 app.use('/api/messaging', messagingRoutes);
+app.use('/api/telephony', telephonyRoutes);
+app.use('/api/license', licenseRoutes);
+app.use('/api/meta-hub', metaHubClientRoutes);
 app.use('/api/public/forms', publicFormsRouter);
 app.use('/api/public', publicMarketingRouter);
 app.use('/api/v1/licenses', publicLicenseRouter);

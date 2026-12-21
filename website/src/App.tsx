@@ -16,6 +16,7 @@ import PanelBlogEditorPage from './pages/panel/PanelBlogEditorPage';
 import PanelTestimonialsPage from './pages/panel/PanelTestimonialsPage';
 import PanelReferencesPage from './pages/panel/PanelReferencesPage';
 import PanelLicensesPage from './pages/panel/PanelLicensesPage';
+import PanelDemoLeadsPage from './pages/panel/PanelDemoLeadsPage';
 import PanelAiPage from './pages/panel/PanelAiPage';
 
 function ScrollToTop() {
@@ -76,6 +77,7 @@ export default function App() {
           <Route path="deneyimler" element={<PanelTestimonialsPage />} />
           <Route path="referanslar" element={<PanelReferencesPage />} />
           <Route path="lisanslar" element={<PanelLicensesPage />} />
+          <Route path="demo-talepleri" element={<PanelDemoLeadsPage />} />
           <Route path="ai" element={<PanelAiPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
