@@ -6,6 +6,9 @@ import type { ClientLicense, ClientLicenseUsageEvent, LicenseEntitlements, Licen
 const FEATURE_LABELS: Record<keyof LicenseEntitlements, string> = {
   whatsappQr: 'WhatsApp QR Köprüsü',
   messagingApi: 'Mesajlaşma API',
+  metaMessaging: 'Meta Hub (WA Cloud / IG / Messenger)',
+  metaLeadAdsCapi: 'Meta Lead Ads & CAPI (CRM)',
+  aiAdsManager: 'AI Reklam Yönetimi',
   aiAutoReply: 'AI Otomatik Yanıt',
   aiTranscript: 'Ses Transkripti (STT)',
   aiAnalysis: 'AI Konuşma/Çağrı Analizi',
@@ -22,6 +25,9 @@ const PLAN_PRESETS: Record<
     entitlements: {
       whatsappQr: true,
       messagingApi: true,
+      metaMessaging: true,
+      metaLeadAdsCapi: false,
+      aiAdsManager: false,
       aiAutoReply: false,
       aiTranscript: false,
       aiAnalysis: false,
@@ -34,6 +40,8 @@ const PLAN_PRESETS: Record<
       transcriptMinutesLimit: 0,
       callMinutesLimit: 0,
       whatsappSessionsLimit: 1,
+      metaMessagesLimit: 1_000,
+      metaCapiEventsLimit: 0,
     },
   },
   PRO_AI: {
@@ -41,6 +49,9 @@ const PLAN_PRESETS: Record<
     entitlements: {
       whatsappQr: true,
       messagingApi: true,
+      metaMessaging: true,
+      metaLeadAdsCapi: true,
+      aiAdsManager: true,
       aiAutoReply: true,
       aiTranscript: true,
       aiAnalysis: true,
@@ -53,6 +64,8 @@ const PLAN_PRESETS: Record<
       transcriptMinutesLimit: 300,
       callMinutesLimit: 0,
       whatsappSessionsLimit: 3,
+      metaMessagesLimit: 5_000,
+      metaCapiEventsLimit: 5_000,
     },
   },
   PRO_AI_PBX: {
@@ -60,6 +73,9 @@ const PLAN_PRESETS: Record<
     entitlements: {
       whatsappQr: true,
       messagingApi: true,
+      metaMessaging: true,
+      metaLeadAdsCapi: true,
+      aiAdsManager: true,
       aiAutoReply: true,
       aiTranscript: true,
       aiAnalysis: true,
@@ -72,6 +88,8 @@ const PLAN_PRESETS: Record<
       transcriptMinutesLimit: 1_000,
       callMinutesLimit: 2_000,
       whatsappSessionsLimit: 5,
+      metaMessagesLimit: 10_000,
+      metaCapiEventsLimit: 10_000,
     },
   },
 };
@@ -109,6 +127,11 @@ export default function PanelLicensesPage() {
     geminiApiKey: '',
     anthropicApiKey: '',
     whisperServerUrl: '',
+    metaAppId: '',
+    metaAppSecret: '',
+    metaVerifyToken: '',
+    metaEmbeddedSignupConfigId: '',
+    metaHubPublicUrl: 'https://okliva.com.tr',
   });
   const [form, setForm] = useState(emptyForm);
   const [usageModal, setUsageModal] = useState<{
@@ -133,6 +156,11 @@ export default function PanelLicensesPage() {
           geminiApiKey: hub.config?.geminiApiKey || '',
           anthropicApiKey: hub.config?.anthropicApiKey || '',
           whisperServerUrl: hub.config?.whisperServerUrl || '',
+          metaAppId: hub.config?.metaAppId || '',
+          metaAppSecret: hub.config?.metaAppSecret || '',
+          metaVerifyToken: hub.config?.metaVerifyToken || '',
+          metaEmbeddedSignupConfigId: hub.config?.metaEmbeddedSignupConfigId || '',
+          metaHubPublicUrl: hub.config?.metaHubPublicUrl || 'https://okliva.com.tr',
         });
       }
     } catch (err) {
@@ -157,10 +185,15 @@ export default function PanelLicensesPage() {
           geminiApiKey: hubForm.geminiApiKey.trim(),
           anthropicApiKey: hubForm.anthropicApiKey.trim(),
           whisperServerUrl: hubForm.whisperServerUrl.trim(),
+          metaAppId: hubForm.metaAppId.trim(),
+          metaAppSecret: hubForm.metaAppSecret.trim(),
+          metaVerifyToken: hubForm.metaVerifyToken.trim(),
+          metaEmbeddedSignupConfigId: hubForm.metaEmbeddedSignupConfigId.trim(),
+          metaHubPublicUrl: hubForm.metaHubPublicUrl.trim() || 'https://okliva.com.tr',
         },
       });
       setHubStatus(updated);
-      setNotice('Merkezi AI ve servis anahtarları kaydedildi. Tüm klinikler anında bu altyapıyı kullanacaktır.');
+      setNotice('Merkezi AI, Meta Hub ve servis anahtarları kaydedildi. Tüm klinikler anında bu altyapıyı kullanacaktır.');
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -321,7 +354,7 @@ export default function PanelLicensesPage() {
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setHubOpen((v) => !v)} className="btn-secondary !px-4 !py-2 text-xs">
-            <Settings2 className="h-3.5 w-3.5" /> Merkezi AI & Servis Keyleri
+            <Settings2 className="h-3.5 w-3.5" /> Merkezi AI, Meta Hub & Servis Keyleri
           </button>
           <button type="button" onClick={load} className="btn-secondary !px-4 !py-2 text-xs">
             <RefreshCw className="h-3.5 w-3.5" /> Yenile
@@ -344,15 +377,18 @@ export default function PanelLicensesPage() {
           <span className={`rounded-full px-2.5 py-0.5 font-medium ${hubStatus.whisperConfigured ? 'bg-emerald-500/15 text-emerald-500' : 'bg-secondary text-muted-foreground'}`}>
             Transkript (Whisper): {hubStatus.whisperConfigured ? 'Hazır' : 'OpenAI Key / Whisper URL Gerekli'}
           </span>
+          <span className={`rounded-full px-2.5 py-0.5 font-medium ${hubStatus.metaConfigured ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'}`}>
+            Meta Hub: {hubStatus.metaConfigured ? 'Hazır' : 'App ID & Secret Eksik'}
+          </span>
         </div>
       )}
 
       {hubOpen && (
         <form onSubmit={saveHub} className="rounded-2xl border border-primary/30 bg-card p-5 space-y-4">
           <div>
-            <h2 className="text-base font-bold">Merkezi AI & Transkript API Anahtarları (Sadece Okliva)</h2>
+            <h2 className="text-base font-bold">Merkezi AI, Transkript & Meta Hub Ayarları (Sadece Okliva)</h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Tüm klinik kurulumları (Saatçi vb.) bu anahtarları Okliva üzerinden kendi Client Key'leriyle kullanır; müşteriler API key görmez.
+              Tüm klinik kurulumları (Saatçi vb.) bu anahtarları ve tek Meta App'i Okliva üzerinden kendi Client Key'leriyle kullanır; müşteriler API key veya App Secret görmez.
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -417,6 +453,96 @@ export default function PanelLicensesPage() {
                 className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
               />
             </div>
+          </div>
+
+          <div className="border-t border-border pt-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold">Merkezi Meta Hub (WhatsApp Cloud, Instagram DM, Messenger, Lead Ads, CAPI & Ads)</h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Tech Provider Business Portfolio altındaki tek Okliva Meta Uygulamasının bilgileri.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="text-xs text-muted-foreground">Meta App ID</label>
+                <input
+                  value={hubForm.metaAppId}
+                  onChange={(e) => setHubForm({ ...hubForm, metaAppId: e.target.value })}
+                  placeholder="123456789012345"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Meta App Secret</label>
+                <input
+                  type="password"
+                  value={hubForm.metaAppSecret}
+                  onChange={(e) => setHubForm({ ...hubForm, metaAppSecret: e.target.value })}
+                  placeholder="••••••••"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">Webhook Verify Token</label>
+                <input
+                  type="password"
+                  value={hubForm.metaVerifyToken}
+                  onChange={(e) => setHubForm({ ...hubForm, metaVerifyToken: e.target.value })}
+                  placeholder="Tahmin edilemeyen uzun bir token"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">WhatsApp Embedded Signup Config ID</label>
+                <input
+                  value={hubForm.metaEmbeddedSignupConfigId}
+                  onChange={(e) => setHubForm({ ...hubForm, metaEmbeddedSignupConfigId: e.target.value })}
+                  placeholder="Embedded Signup configuration_id"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="text-xs text-muted-foreground">Hub Public URL (OAuth & Webhook kökü)</label>
+                <input
+                  value={hubForm.metaHubPublicUrl}
+                  onChange={(e) => setHubForm({ ...hubForm, metaHubPublicUrl: e.target.value })}
+                  placeholder="https://okliva.com.tr"
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            {hubStatus && (
+              <div className="grid gap-2 sm:grid-cols-2 rounded-xl bg-secondary/50 p-3 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Sabit Webhook URL:</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <code className="truncate font-mono text-foreground">{hubStatus.metaWebhookUrl}</code>
+                    <button
+                      type="button"
+                      onClick={() => copyKey(hubStatus.metaWebhookUrl)}
+                      className="rounded border border-border p-1 hover:bg-background"
+                      title="Kopyala"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Sabit OAuth Redirect URI:</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <code className="truncate font-mono text-foreground">{hubStatus.metaOAuthRedirectUri}</code>
+                    <button
+                      type="button"
+                      onClick={() => copyKey(hubStatus.metaOAuthRedirectUri)}
+                      className="rounded border border-border p-1 hover:bg-background"
+                      title="Kopyala"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setHubOpen(false)} className="btn-secondary !px-4 !py-2 text-xs">
@@ -536,13 +662,15 @@ export default function PanelLicensesPage() {
                 </div>
               </div>
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
                 {[
                   { label: 'AI Token', used: lic.monthlyUsage?.AI_TOKENS || 0, limit: lic.quotas?.aiTokensLimit },
                   { label: 'AI Yanıt', used: lic.monthlyUsage?.AI_REPLY || 0, limit: lic.quotas?.aiRepliesLimit },
                   { label: 'STT (dk)', used: lic.monthlyUsage?.STT_MINUTES || 0, limit: lic.quotas?.transcriptMinutesLimit },
                   { label: 'Santral (dk)', used: lic.monthlyUsage?.PBX_CALL_MINUTES || 0, limit: lic.quotas?.callMinutesLimit },
                   { label: 'WA QR Mesaj', used: lic.monthlyUsage?.WHATSAPP_QR_MESSAGE || 0, limit: null },
+                  { label: 'Meta Mesaj', used: lic.monthlyUsage?.META_MESSAGE || 0, limit: lic.quotas?.metaMessagesLimit },
+                  { label: 'CAPI Olay', used: lic.monthlyUsage?.META_CAPI_EVENT || 0, limit: lic.quotas?.metaCapiEventsLimit },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl bg-secondary/50 p-3 text-xs">
                     <div className="text-muted-foreground">{m.label}</div>
@@ -553,6 +681,62 @@ export default function PanelLicensesPage() {
                   </div>
                 ))}
               </div>
+
+              {lic.metaConnection && lic.metaConnection.status !== 'DISCONNECTED' && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-muted-foreground mr-1">Bağlı Meta Kanalları:</span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      lic.metaConnection.phoneNumberId
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-secondary text-muted-foreground'
+                    }`}
+                  >
+                    WA Cloud {lic.metaConnection.displayPhoneNumber ? `(${lic.metaConnection.displayPhoneNumber})` : lic.metaConnection.phoneNumberId ? '✓' : '—'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      lic.metaConnection.pageId
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-secondary text-muted-foreground'
+                    }`}
+                  >
+                    Messenger / Lead Ads {lic.metaConnection.pageName ? `(${lic.metaConnection.pageName})` : lic.metaConnection.pageId ? '✓' : '—'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      lic.metaConnection.igAccountId
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-secondary text-muted-foreground'
+                    }`}
+                  >
+                    IG DM {lic.metaConnection.igUsername ? `(@${lic.metaConnection.igUsername})` : lic.metaConnection.igAccountId ? '✓' : '—'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      lic.metaConnection.pixelId
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-secondary text-muted-foreground'
+                    }`}
+                  >
+                    CAPI Pixel {lic.metaConnection.pixelId ? '✓' : '—'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      lic.metaConnection.adAccountId
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-secondary text-muted-foreground'
+                    }`}
+                  >
+                    Ads {lic.metaConnection.adAccountName ? `(${lic.metaConnection.adAccountName})` : lic.metaConnection.adAccountId ? '✓' : '—'}
+                  </span>
+                  {lic.metaConnection.lastWebhookAt && (
+                    <span className="text-muted-foreground">
+                      · Son Webhook: {new Date(lic.metaConnection.lastWebhookAt).toLocaleString('tr-TR')}
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground mr-1">Modüller (tıkla aç/kapa):</span>
@@ -740,6 +924,40 @@ export default function PanelLicensesPage() {
                           quotas: {
                             ...form.quotas,
                             whatsappSessionsLimit: e.target.value ? Number(e.target.value) : null,
+                          },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">Meta Hub Mesaj Limiti</label>
+                    <input
+                      type="number"
+                      value={form.quotas.metaMessagesLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: {
+                            ...form.quotas,
+                            metaMessagesLimit: e.target.value ? Number(e.target.value) : null,
+                          },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">Meta CAPI Olay Limiti</label>
+                    <input
+                      type="number"
+                      value={form.quotas.metaCapiEventsLimit ?? ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          quotas: {
+                            ...form.quotas,
+                            metaCapiEventsLimit: e.target.value ? Number(e.target.value) : null,
                           },
                         })
                       }

@@ -27,6 +27,9 @@ export const panelLicenseRouter = Router();
 const DEFAULT_ENTITLEMENTS: Record<string, boolean> = {
   whatsappQr: true,
   messagingApi: true,
+  metaMessaging: true,
+  metaLeadAdsCapi: true,
+  aiAdsManager: true,
   aiAutoReply: true,
   aiTranscript: true,
   aiAnalysis: true,
@@ -40,6 +43,8 @@ const DEFAULT_QUOTAS: Record<string, number | null> = {
   transcriptMinutesLimit: 300,
   callMinutesLimit: 1_000,
   whatsappSessionsLimit: 3,
+  metaMessagesLimit: 5_000,
+  metaCapiEventsLimit: 5_000,
 };
 
 function generateClientKey(productCode = 'CRDENT') {
@@ -76,6 +81,9 @@ async function getMonthlyUsageSummary(licenseId: string) {
     STT_MINUTES: 0,
     PBX_CALL_MINUTES: 0,
     WHATSAPP_QR_MESSAGE: 0,
+    META_MESSAGE: 0,
+    META_CAPI_EVENT: 0,
+    META_ADS_SYNC: 0,
   };
   for (const row of grouped) {
     totals[row.metric] = Number(row._sum.quantity || 0);
@@ -83,21 +91,21 @@ async function getMonthlyUsageSummary(licenseId: string) {
   return totals;
 }
 
-function mergeEntitlements(raw: unknown): Record<string, boolean> {
+export function mergeEntitlements(raw: unknown): Record<string, boolean> {
   return {
     ...DEFAULT_ENTITLEMENTS,
     ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, boolean>),
   };
 }
 
-function mergeQuotas(raw: unknown): Record<string, number | null> {
+export function mergeQuotas(raw: unknown): Record<string, number | null> {
   return {
     ...DEFAULT_QUOTAS,
     ...((raw && typeof raw === 'object' ? raw : {}) as Record<string, number | null>),
   };
 }
 
-async function authenticateActiveLicense(
+export async function authenticateActiveLicense(
   req: Request,
   res: Response,
   requiredFeature?: string,
@@ -171,7 +179,7 @@ async function authenticateActiveLicense(
   return license;
 }
 
-async function logCentralUsage(
+export async function logCentralUsage(
   licenseId: string,
   metric: string,
   quantity: number,
@@ -513,6 +521,8 @@ const licensePayloadSchema = z.object({
       transcriptMinutesLimit: z.coerce.number().int().min(0).nullable().optional(),
       callMinutesLimit: z.coerce.number().int().min(0).nullable().optional(),
       whatsappSessionsLimit: z.coerce.number().int().min(0).nullable().optional(),
+      metaMessagesLimit: z.coerce.number().int().min(0).nullable().optional(),
+      metaCapiEventsLimit: z.coerce.number().int().min(0).nullable().optional(),
     })
     .optional(),
 });
@@ -520,7 +530,31 @@ const licensePayloadSchema = z.object({
 panelLicenseRouter.get(
   '/',
   asyncHandler(async (_req: AuthRequest, res: Response) => {
-    const licenses = await prisma.clientLicense.findMany({ orderBy: { createdAt: 'desc' } });
+    const licenses = await prisma.clientLicense.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        metaConnection: {
+          select: {
+            status: true,
+            pageId: true,
+            pageName: true,
+            igAccountId: true,
+            igUsername: true,
+            wabaId: true,
+            phoneNumberId: true,
+            displayPhoneNumber: true,
+            adAccountId: true,
+            adAccountName: true,
+            pixelId: true,
+            pixelName: true,
+            scopes: true,
+            tokenExpiresAt: true,
+            lastWebhookAt: true,
+            lastError: true,
+          },
+        },
+      },
+    });
     const enriched = await Promise.all(
       licenses.map(async (lic) => ({
         ...lic,

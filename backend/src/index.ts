@@ -32,6 +32,7 @@ import {
   publicLicenseRouter,
   publicWaQrProxyRouter,
 } from './routes/licenseServer';
+import { publicMetaHubRouter } from './routes/metaHub';
 import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
 import { startBlogAutomationJob } from './lib/blogAutomation';
@@ -112,6 +113,7 @@ app.use('/api/public', publicMarketingRouter);
 app.use('/api/v1/licenses', publicLicenseRouter);
 app.use('/api/v1/ai', publicAiProxyRouter);
 app.use('/api/v1/whatsapp-qr', publicWaQrProxyRouter);
+app.use('/api/v1/meta', publicMetaHubRouter);
 app.use('/api/content/licenses', panelLicenseRouter);
 app.use('/api/content', marketingRoutes);
 

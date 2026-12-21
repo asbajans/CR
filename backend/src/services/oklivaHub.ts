@@ -15,9 +15,20 @@ export type HubResolvedConfig = {
   waBridgeUrl: string;
   waBridgeApiKey: string;
   waWebhookBaseUrl: string;
+  metaAppId: string;
+  metaAppSecret: string;
+  metaVerifyToken: string;
+  metaEmbeddedSignupConfigId: string;
+  metaHubPublicUrl: string;
 };
 
-export async function getHubRawConfig(): Promise<HubResolvedConfig> {
+let hubConfigCache: { at: number; config: HubResolvedConfig } | null = null;
+const HUB_CONFIG_CACHE_MS = 30_000;
+
+export async function getHubRawConfig(bypassCache = false): Promise<HubResolvedConfig> {
+  if (!bypassCache && hubConfigCache && Date.now() - hubConfigCache.at < HUB_CONFIG_CACHE_MS) {
+    return hubConfigCache.config;
+  }
   const row = await prisma.oklivaHubSettings.findUnique({ where: { key: 'default' } }).catch(() => null);
   const stored = row?.configEnc ? decryptConfig(row.configEnc) : {};
 
@@ -44,7 +55,7 @@ export async function getHubRawConfig(): Promise<HubResolvedConfig> {
           ? 'gemini-2.0-flash'
           : 'claude-3-5-sonnet-latest');
 
-  return {
+  const resolved: HubResolvedConfig = {
     aiProvider,
     aiModel,
     openrouterApiKey: String(stored.openrouterApiKey || process.env.OPENROUTER_API_KEY || '').trim(),
@@ -61,11 +72,26 @@ export async function getHubRawConfig(): Promise<HubResolvedConfig> {
     waWebhookBaseUrl: String(stored.waWebhookBaseUrl || process.env.WA_BRIDGE_WEBHOOK_BASE_URL || 'http://backend:3001')
       .trim()
       .replace(/\/+$/, ''),
+    metaAppId: String(stored.metaAppId || process.env.META_HUB_APP_ID || process.env.META_APP_ID || '').trim(),
+    metaAppSecret: String(stored.metaAppSecret || process.env.META_HUB_APP_SECRET || process.env.META_APP_SECRET || '').trim(),
+    metaVerifyToken: String(
+      stored.metaVerifyToken || process.env.META_HUB_VERIFY_TOKEN || process.env.META_VERIFY_TOKEN || 'okliva_verify_token_change_me'
+    ).trim(),
+    metaEmbeddedSignupConfigId: String(
+      stored.metaEmbeddedSignupConfigId || process.env.META_EMBEDDED_SIGNUP_CONFIG_ID || ''
+    ).trim(),
+    metaHubPublicUrl: String(
+      stored.metaHubPublicUrl || process.env.META_HUB_PUBLIC_URL || process.env.PUBLIC_APP_URL || 'https://okliva.com.tr'
+    )
+      .trim()
+      .replace(/\/+$/, ''),
   };
+  hubConfigCache = { at: Date.now(), config: resolved };
+  return resolved;
 }
 
 export async function getHubPublicStatus() {
-  const cfg = await getHubRawConfig();
+  const cfg = await getHubRawConfig(true);
   const row = await prisma.oklivaHubSettings.findUnique({ where: { key: 'default' } }).catch(() => null);
   const stored = row?.configEnc ? decryptConfig(row.configEnc) : {};
   const waBridgeOnline = await checkCentralWaBridgeHealth(cfg);
@@ -78,6 +104,10 @@ export async function getHubPublicStatus() {
     ),
     whisperConfigured: Boolean(cfg.whisperServerUrl || cfg.openaiApiKey),
     waBridgeOnline,
+    metaConfigured: Boolean(cfg.metaAppId && cfg.metaAppSecret),
+    metaEmbeddedSignupConfigured: Boolean(cfg.metaAppId && cfg.metaAppSecret && cfg.metaEmbeddedSignupConfigId),
+    metaWebhookUrl: `${cfg.metaHubPublicUrl}/api/webhooks/meta`,
+    metaOAuthRedirectUri: `${cfg.metaHubPublicUrl}/api/v1/meta/oauth/callback`,
     config: redactConfig({
       openrouterApiKey: stored.openrouterApiKey || (process.env.OPENROUTER_API_KEY ? 'env-set' : ''),
       openaiApiKey: stored.openaiApiKey || (process.env.OPENAI_API_KEY ? 'env-set' : ''),
@@ -86,6 +116,12 @@ export async function getHubPublicStatus() {
       whisperServerUrl: cfg.whisperServerUrl,
       waBridgeUrl: cfg.waBridgeUrl,
       waBridgeApiKey: stored.waBridgeApiKey || (process.env.WA_BRIDGE_API_KEY ? 'env-set' : ''),
+      metaAppId: cfg.metaAppId,
+      metaAppSecret: stored.metaAppSecret || (process.env.META_HUB_APP_SECRET || process.env.META_APP_SECRET ? 'env-set' : ''),
+      metaVerifyToken:
+        stored.metaVerifyToken || (process.env.META_HUB_VERIFY_TOKEN || process.env.META_VERIFY_TOKEN ? 'env-set' : ''),
+      metaEmbeddedSignupConfigId: cfg.metaEmbeddedSignupConfigId,
+      metaHubPublicUrl: cfg.metaHubPublicUrl,
     }),
   };
 }
@@ -119,6 +155,7 @@ export async function saveHubSettings(input: {
     },
   });
 
+  hubConfigCache = null;
   return getHubPublicStatus();
 }
 

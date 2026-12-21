@@ -130,6 +130,9 @@ export type AiGenerateInput = {
 export type LicenseEntitlements = {
   whatsappQr: boolean;
   messagingApi: boolean;
+  metaMessaging: boolean;
+  metaLeadAdsCapi: boolean;
+  aiAdsManager: boolean;
   aiAutoReply: boolean;
   aiTranscript: boolean;
   aiAnalysis: boolean;
@@ -143,6 +146,27 @@ export type LicenseQuotas = {
   transcriptMinutesLimit: number | null;
   callMinutesLimit: number | null;
   whatsappSessionsLimit: number | null;
+  metaMessagesLimit: number | null;
+  metaCapiEventsLimit: number | null;
+};
+
+export type ClientMetaConnectionSummary = {
+  status: string;
+  pageId: string | null;
+  pageName: string | null;
+  igAccountId: string | null;
+  igUsername: string | null;
+  wabaId: string | null;
+  phoneNumberId: string | null;
+  displayPhoneNumber: string | null;
+  adAccountId: string | null;
+  adAccountName: string | null;
+  pixelId: string | null;
+  pixelName?: string | null;
+  scopes: string[];
+  tokenExpiresAt?: string | null;
+  lastWebhookAt: string | null;
+  lastError: string | null;
 };
 
 export type ClientLicense = {
@@ -159,6 +183,7 @@ export type ClientLicense = {
   status: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED';
   entitlements: LicenseEntitlements;
   quotas: LicenseQuotas;
+  metaConnection?: ClientMetaConnectionSummary | null;
   validUntil?: string | null;
   lastHeartbeatAt?: string | null;
   notes?: string | null;

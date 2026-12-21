@@ -1339,7 +1339,9 @@ model ClientLicense {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  usageEvents     ClientLicenseUsage[]
+  usageEvents           ClientLicenseUsage[]
+  metaConnection        ClientMetaConnection?
+  metaWebhookDeliveries ClientMetaWebhookDelivery[]
 
   @@index([status])
   @@index([productCode])
@@ -1372,4 +1374,56 @@ model ClientLicenseUsage {
 
   @@index([licenseId, metric, recordedAt])
   @@index([recordedAt])
+}
+
+model ClientMetaConnection {
+  id                  String        @id @default(uuid()) @db.Uuid
+  licenseId           String        @unique @db.Uuid
+  license             ClientLicense @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  status              String        @default("DISCONNECTED")
+  metaUserId          String?
+  metaUserName        String?
+  pageId              String?
+  pageName            String?
+  igAccountId         String?
+  igUsername          String?
+  wabaId              String?
+  phoneNumberId       String?
+  displayPhoneNumber  String?
+  adAccountId         String?
+  adAccountName       String?
+  pixelId             String?
+  pixelName           String?
+  scopes              String[]      @default([])
+  tokensEnc           Json?
+  availableAssets     Json?
+  subscriptions       Json?
+  tokenExpiresAt      DateTime?
+  lastWebhookAt       DateTime?
+  lastError           String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([status])
+  @@index([pageId])
+  @@index([igAccountId])
+  @@index([wabaId])
+  @@index([phoneNumberId])
+}
+
+model ClientMetaWebhookDelivery {
+  id          String        @id @default(uuid()) @db.Uuid
+  licenseId   String        @db.Uuid
+  license     ClientLicense @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  objectType  String
+  assetId     String?
+  targetUrl   String?
+  status      String        @default("PENDING")
+  httpStatus  Int?
+  error       String?
+  payload     Json?
+  createdAt   DateTime      @default(now())
+
+  @@index([licenseId, createdAt])
+  @@index([status])
 }

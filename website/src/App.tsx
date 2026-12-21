@@ -5,6 +5,8 @@ import HomePage from './pages/HomePage';
 import BlogListPage from './pages/BlogListPage';
 import BlogPostPage from './pages/BlogPostPage';
 import ReferencesPage from './pages/ReferencesPage';
+import PrivacyPage from './pages/PrivacyPage';
+import DataDeletionPage from './pages/DataDeletionPage';
 import PanelLoginPage from './pages/panel/PanelLoginPage';
 import PanelLayout from './pages/panel/PanelLayout';
 import PanelDashboardPage from './pages/panel/PanelDashboardPage';
@@ -55,6 +57,8 @@ export default function App() {
         <Route path="/blog" element={<BlogListPage />} />
         <Route path="/blog/:slug" element={<BlogPostPage />} />
         <Route path="/referanslar" element={<ReferencesPage />} />
+        <Route path="/gizlilik" element={<PrivacyPage />} />
+        <Route path="/veri-silme" element={<DataDeletionPage />} />
         <Route path="/panel/login" element={<PanelLoginPage />} />
         <Route
           path="/panel"

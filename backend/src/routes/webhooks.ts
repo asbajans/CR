@@ -15,6 +15,8 @@ import {
   type LeadFieldMappings,
 } from '../lib/leadFields';
 import { ingestMessage, isMessagingEnabled, markConversationRead, updateMessageStatuses } from '../lib/messaging';
+import { getHubRawConfig } from '../services/oklivaHub';
+import { routeMetaWebhookToClients } from '../services/metaHub';
 
 const router = Router();
 
@@ -78,7 +80,11 @@ async function integrationConfigForPage(type: string, pageId?: string) {
 }
 
 async function validVerifyToken(token: string) {
+  if (!token) return false;
   if (process.env.META_VERIFY_TOKEN && token === process.env.META_VERIFY_TOKEN) return true;
+  if (process.env.META_HUB_VERIFY_TOKEN && token === process.env.META_HUB_VERIFY_TOKEN) return true;
+  const hubCfg = await getHubRawConfig().catch(() => null);
+  if (hubCfg?.metaVerifyToken && token === hubCfg.metaVerifyToken) return true;
   const leadAds = await integrationConfig('META_LEAD_ADS');
   if (leadAds?.config.verifyToken && token === leadAds.config.verifyToken) return true;
   const messenger = await integrationConfig('META_MESSENGER');
@@ -89,16 +95,30 @@ async function validVerifyToken(token: string) {
   return !!whatsapp?.config.verifyToken && token === whatsapp.config.verifyToken;
 }
 
-function verifySignature(req: Request) {
-  const appSecret = process.env.META_APP_SECRET?.trim();
-  if (!appSecret) return true;
+async function verifySignature(req: Request) {
+  const hubCfg = await getHubRawConfig().catch(() => null);
+  const secrets = Array.from(
+    new Set(
+      [
+        hubCfg?.metaAppSecret?.trim(),
+        process.env.META_HUB_APP_SECRET?.trim(),
+        process.env.META_APP_SECRET?.trim(),
+      ].filter((s): s is string => Boolean(s))
+    )
+  );
+  if (secrets.length === 0) return true;
   const signature = req.headers['x-hub-signature-256'];
   const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
   if (!signature || !rawBody) return false;
-  const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
-  const a = Buffer.from(String(signature));
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const actualBuf = Buffer.from(String(signature));
+  for (const secret of secrets) {
+    const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+    const expectedBuf = Buffer.from(expected);
+    if (actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 async function challengeHandler(req: Request, res: Response) {
@@ -568,6 +588,23 @@ async function routeMetaWebhook(body: any) {
   const object = String(body?.object || '');
   const entries = Array.isArray(body?.entry) ? body.entry : [];
 
+  const hubRoute = await routeMetaWebhookToClients(body).catch((err) => {
+    console.warn('[meta-hub] webhook yönlendirme hatası:', err instanceof Error ? err.message : String(err));
+    return { matchedCount: 0 };
+  });
+
+  if (hubRoute.matchedCount > 0) {
+    const localMatchCount = await prisma.integration
+      .count({
+        where: {
+          isActive: true,
+          type: { in: ['META_LEAD_ADS', 'META_MESSENGER', 'INSTAGRAM_DM', 'WHATSAPP'] as any },
+        },
+      })
+      .catch(() => 0);
+    if (localMatchCount === 0) return;
+  }
+
   if (object === 'page') {
     const hasLeadgen = entries.some((entry: any) =>
       (Array.isArray(entry?.changes) ? entry.changes : []).some((change: any) => change?.field === 'leadgen')
@@ -610,35 +647,78 @@ function rejectSignature(req: Request, res: Response) {
   return res.status(403).json({ success: false, message: 'Meta imzası doğrulanamadı' });
 }
 
-router.post('/meta', (req: Request, res: Response) => {
-  if (!verifySignature(req)) return rejectSignature(req, res);
-  res.sendStatus(200);
-  processInBackground(routeMetaWebhook(req.body));
-});
+router.post(
+  '/meta',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await verifySignature(req))) return rejectSignature(req, res);
+    res.sendStatus(200);
+    processInBackground(routeMetaWebhook(req.body));
+  })
+);
 
-router.post('/meta/leadads', (req: Request, res: Response) => {
-  if (!verifySignature(req)) return rejectSignature(req, res);
-  res.sendStatus(200);
-  processInBackground(processLeadAds(req.body));
-});
+router.post(
+  '/meta/leadads',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await verifySignature(req))) return rejectSignature(req, res);
+    res.sendStatus(200);
+    processInBackground(
+      (async () => {
+        const hubRoute = await routeMetaWebhookToClients(req.body).catch(() => ({ matchedCount: 0 }));
+        if (hubRoute.matchedCount === 0) {
+          await processLeadAds(req.body);
+        }
+      })()
+    );
+  })
+);
 
-router.post('/meta/messenger', (req: Request, res: Response) => {
-  if (!verifySignature(req)) return rejectSignature(req, res);
-  res.sendStatus(200);
-  processInBackground(processMessaging(req.body, 'META_MESSENGER'));
-});
+router.post(
+  '/meta/messenger',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await verifySignature(req))) return rejectSignature(req, res);
+    res.sendStatus(200);
+    processInBackground(
+      (async () => {
+        const hubRoute = await routeMetaWebhookToClients(req.body).catch(() => ({ matchedCount: 0 }));
+        if (hubRoute.matchedCount === 0) {
+          await processMessaging(req.body, 'META_MESSENGER');
+        }
+      })()
+    );
+  })
+);
 
-router.post('/meta/instagram', (req: Request, res: Response) => {
-  if (!verifySignature(req)) return rejectSignature(req, res);
-  res.sendStatus(200);
-  processInBackground(processMessaging(req.body, 'INSTAGRAM_DM'));
-});
+router.post(
+  '/meta/instagram',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await verifySignature(req))) return rejectSignature(req, res);
+    res.sendStatus(200);
+    processInBackground(
+      (async () => {
+        const hubRoute = await routeMetaWebhookToClients(req.body).catch(() => ({ matchedCount: 0 }));
+        if (hubRoute.matchedCount === 0) {
+          await processMessaging(req.body, 'INSTAGRAM_DM');
+        }
+      })()
+    );
+  })
+);
 
-router.post('/whatsapp', (req: Request, res: Response) => {
-  if (!verifySignature(req)) return rejectSignature(req, res);
-  res.sendStatus(200);
-  processInBackground(processWhatsApp(req.body));
-});
+router.post(
+  '/whatsapp',
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await verifySignature(req))) return rejectSignature(req, res);
+    res.sendStatus(200);
+    processInBackground(
+      (async () => {
+        const hubRoute = await routeMetaWebhookToClients(req.body).catch(() => ({ matchedCount: 0 }));
+        if (hubRoute.matchedCount === 0) {
+          await processWhatsApp(req.body);
+        }
+      })()
+    );
+  })
+);
 
 export default router;
 
