@@ -104,7 +104,9 @@ publicMetaHubRouter.post(
     const body = z
       .object({
         pageId: z.string().trim().optional(),
+        pageIds: z.array(z.string().trim()).optional(),
         igAccountId: z.string().trim().nullable().optional(),
+        igAccountIds: z.array(z.string().trim()).optional(),
         adAccountId: z.string().trim().nullable().optional(),
         pixelId: z.string().trim().nullable().optional(),
         autoCreateDataset: z.boolean().optional(),
@@ -181,6 +183,7 @@ publicMetaHubRouter.post(
       .object({
         channel: z.enum(['WHATSAPP', 'INSTAGRAM_DM', 'MESSENGER']),
         to: z.string().trim().min(3),
+        channelExternalId: z.string().trim().optional(),
         text: z.string().max(4000).optional(),
         template: z
           .object({

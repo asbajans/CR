@@ -43,6 +43,8 @@ type SanitizedPageAsset = {
   name: string;
   igAccountId: string | null;
   igUsername: string | null;
+  businessId?: string | null;
+  businessName?: string | null;
 };
 
 type SanitizedAdAccountAsset = {
@@ -286,41 +288,72 @@ export async function startMetaHubOAuth(
   };
 }
 
-async function discoverDatasetsForAdAccounts(
+async function inspectGrantedTargets(userAccessToken: string, appId: string, appSecret: string) {
+  const result = {
+    pageIds: new Set<string>(),
+    igAccountIds: new Set<string>(),
+    adAccountIds: new Set<string>(),
+    businessIds: new Set<string>(),
+  };
+  if (!appId || !appSecret || !userAccessToken) return result;
+  try {
+    const dbg = await graphRequest<{
+      data?: {
+        granular_scopes?: Array<{ scope?: string; target_ids?: string[] }>;
+      };
+    }>({
+      path: 'debug_token',
+      accessToken: `${appId}|${appSecret}`,
+      params: { input_token: userAccessToken },
+    });
+    const scopes = Array.isArray(dbg?.data?.granular_scopes) ? dbg.data!.granular_scopes! : [];
+    for (const entry of scopes) {
+      const s = String(entry?.scope || '');
+      const ids = Array.isArray(entry?.target_ids) ? entry.target_ids.map((id) => String(id).trim()).filter(Boolean) : [];
+      if (ids.length === 0) continue;
+      if (s === 'pages_show_list' || s === 'pages_messaging' || s === 'pages_manage_metadata' || s === 'leads_retrieval') {
+        for (const id of ids) result.pageIds.add(id);
+      } else if (s === 'instagram_basic' || s === 'instagram_manage_messages') {
+        for (const id of ids) result.igAccountIds.add(id);
+      } else if (s === 'ads_read' || s === 'ads_management') {
+        for (const id of ids) result.adAccountIds.add(normalizeAdAccountId(id));
+      } else if (s === 'business_management') {
+        for (const id of ids) result.businessIds.add(id);
+      }
+    }
+  } catch {
+    // ignore debug_token errors gracefully
+  }
+  return result;
+}
+
+async function discoverDatasetsForPortfolio(
   adAccounts: SanitizedAdAccountAsset[],
+  authorizedBusinessIds: Set<string>,
   userAccessToken: string,
   focusAdAccountId?: string | null
 ): Promise<SanitizedPixelAsset[]> {
   const sanitizedPixels: SanitizedPixelAsset[] = [];
   const seenKey = new Set<string>();
   const pushUnique = (px: SanitizedPixelAsset) => {
-    const key = `${px.id}:${px.adAccountId || ''}:${px.businessId || ''}`;
+    const key = `${px.id}:${px.adAccountId || ''}`;
     if (seenKey.has(key)) return;
     seenKey.add(key);
     sanitizedPixels.push(px);
   };
 
-  // Prioritize focused ad account if given, then up to 30 ad accounts in parallel batches of 5
   const normalizedFocus = focusAdAccountId ? `act_${normalizeAdAccountId(focusAdAccountId)}` : null;
-  const orderedAccounts = normalizedFocus
+  const targetAccounts = normalizedFocus
     ? [
         ...adAccounts.filter((a) => a.id === normalizedFocus),
-        ...adAccounts.filter((a) => a.id !== normalizedFocus),
-      ].slice(0, 30)
-    : adAccounts.slice(0, 30);
+        ...(adAccounts.some((a) => a.id === normalizedFocus)
+          ? []
+          : [{ id: normalizedFocus, accountId: normalizeAdAccountId(normalizedFocus), name: normalizedFocus, currency: null, status: null }]),
+      ]
+    : adAccounts.slice(0, 20);
 
-  if (normalizedFocus && !orderedAccounts.some((a) => a.id === normalizedFocus)) {
-    orderedAccounts.unshift({
-      id: normalizedFocus,
-      accountId: normalizeAdAccountId(normalizedFocus),
-      name: normalizedFocus,
-      currency: null,
-      status: null,
-    });
-  }
-
-  for (let i = 0; i < orderedAccounts.length; i += 5) {
-    const batch = orderedAccounts.slice(i, i + 5);
+  for (let i = 0; i < targetAccounts.length; i += 5) {
+    const batch = targetAccounts.slice(i, i + 5);
     const results = await Promise.all(
       batch.map(async (acc) => {
         const pxList = await graphGetAll<{ id: string; name?: string }>({
@@ -344,34 +377,34 @@ async function discoverDatasetsForAdAccounts(
     }
   }
 
-  // Also pull Business Portfolio owned/client datasets (catches datasets not yet linked to ad account)
-  const businesses = await graphGetAll<{
-    id: string;
-    name?: string;
-    owned_pixels?: { data?: Array<{ id: string; name?: string }> };
-    client_pixels?: { data?: Array<{ id: string; name?: string }> };
-  }>({
-    path: 'me/businesses',
-    accessToken: userAccessToken,
-    params: { fields: 'id,name,owned_pixels{id,name},client_pixels{id,name}', limit: 50 },
-  }).catch(() => []);
-
-  for (const biz of businesses) {
-    const bizId = String(biz.id);
-    const bizName = String(biz.name || bizId);
-    const allBizPixels = [
-      ...(Array.isArray(biz.owned_pixels?.data) ? biz.owned_pixels!.data! : []),
-      ...(Array.isArray(biz.client_pixels?.data) ? biz.client_pixels!.data! : []),
-    ];
-    for (const px of allBizPixels) {
+  // Strictly query ONLY authorized Business IDs (never me/businesses which leaks unauthorized portfolios!)
+  const bizIdsToQuery = Array.from(authorizedBusinessIds).slice(0, 10);
+  for (const bizId of bizIdsToQuery) {
+    const [bizInfo, owned, client] = await Promise.all([
+      graphRequest<{ id: string; name?: string }>({
+        path: encodeURIComponent(bizId),
+        accessToken: userAccessToken,
+        params: { fields: 'id,name' },
+      }).catch(() => ({ id: bizId, name: undefined })),
+      graphGetAll<{ id: string; name?: string }>({
+        path: `${encodeURIComponent(bizId)}/owned_pixels`,
+        accessToken: userAccessToken,
+        params: { fields: 'id,name', limit: 50 },
+      }).catch(() => []),
+      graphGetAll<{ id: string; name?: string }>({
+        path: `${encodeURIComponent(bizId)}/client_pixels`,
+        accessToken: userAccessToken,
+        params: { fields: 'id,name', limit: 50 },
+      }).catch(() => []),
+    ]);
+    const bizName = bizInfo?.name ? String(bizInfo.name) : bizId;
+    for (const px of [...owned, ...client]) {
       const pxId = String(px.id);
-      if (sanitizedPixels.some((existing) => existing.id === pxId && existing.adAccountId)) {
-        continue;
-      }
+      if (sanitizedPixels.some((existing) => existing.id === pxId && existing.adAccountId)) continue;
       pushUnique({
         id: pxId,
         name: String(px.name || pxId),
-        adAccountId: null,
+        adAccountId: normalizedFocus || null,
         businessId: bizId,
         businessName: bizName,
       });
@@ -447,7 +480,7 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
       // keep short token if long-lived exchange fails
     }
 
-    const [meResp, permsResp, pagesRaw, adAccountsRaw] = await Promise.all([
+    const [meResp, permsResp, grantedTargets, pagesRaw, adAccountsRaw] = await Promise.all([
       graphRequest<{ id?: string; name?: string }>({
         path: 'me',
         accessToken: userAccessToken,
@@ -457,15 +490,20 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
         path: 'me/permissions',
         accessToken: userAccessToken,
       }).catch(() => ({ data: [] })),
+      inspectGrantedTargets(userAccessToken, cfg.metaAppId, cfg.metaAppSecret),
       graphGetAll<{
         id: string;
         name?: string;
         access_token?: string;
+        business?: { id?: string; name?: string } | null;
         instagram_business_account?: { id?: string; username?: string } | null;
       }>({
         path: 'me/accounts',
         accessToken: userAccessToken,
-        params: { fields: 'id,name,access_token,tasks,instagram_business_account{id,username}', limit: 100 },
+        params: {
+          fields: 'id,name,access_token,tasks,business{id,name},instagram_business_account{id,username}',
+          limit: 100,
+        },
       }).catch(() => []),
       graphGetAll<{
         id: string;
@@ -485,18 +523,31 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
       ? permsResp.data.filter((p) => p.status === 'granted').map((p) => String(p.permission))
       : [];
 
+    const filteredPagesRaw =
+      grantedTargets.pageIds.size > 0
+        ? pagesRaw.filter((p) => grantedTargets.pageIds.has(String(p.id)))
+        : pagesRaw;
+    const effectivePagesRaw = filteredPagesRaw.length > 0 ? filteredPagesRaw : pagesRaw;
+
+    const authorizedBusinessIds = new Set<string>(grantedTargets.businessIds);
+    for (const p of effectivePagesRaw) {
+      if (p.business?.id) authorizedBusinessIds.add(String(p.business.id));
+    }
+
     const pageTokens: Record<string, string> = {};
-    const sanitizedPages: SanitizedPageAsset[] = pagesRaw.map((page) => {
+    const sanitizedPages: SanitizedPageAsset[] = effectivePagesRaw.map((page) => {
       if (page.access_token) pageTokens[String(page.id)] = String(page.access_token);
       return {
         id: String(page.id),
         name: String(page.name || page.id),
         igAccountId: page.instagram_business_account?.id ? String(page.instagram_business_account.id) : null,
         igUsername: page.instagram_business_account?.username ? String(page.instagram_business_account.username) : null,
+        businessId: page.business?.id ? String(page.business.id) : null,
+        businessName: page.business?.name ? String(page.business.name) : null,
       };
     });
 
-    const sanitizedAdAccounts: SanitizedAdAccountAsset[] = adAccountsRaw.map((acc) => {
+    const allAdAccounts: SanitizedAdAccountAsset[] = adAccountsRaw.map((acc) => {
       const normalizedId = normalizeAdAccountId(acc.account_id || acc.id);
       return {
         id: `act_${normalizedId}`,
@@ -509,40 +560,63 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
       };
     });
 
-    const sanitizedPixels = await discoverDatasetsForAdAccounts(sanitizedAdAccounts, userAccessToken);
+    // Strict filtering: never show unauthorized portfolio ad accounts!
+    let sanitizedAdAccounts = allAdAccounts;
+    if (grantedTargets.adAccountIds.size > 0) {
+      sanitizedAdAccounts = allAdAccounts.filter((a) => grantedTargets.adAccountIds.has(a.accountId));
+    } else if (authorizedBusinessIds.size > 0) {
+      const bizFiltered = allAdAccounts.filter((a) => a.businessId && authorizedBusinessIds.has(a.businessId));
+      if (bizFiltered.length > 0) sanitizedAdAccounts = bizFiltered;
+    }
+
+    const sanitizedPixels = await discoverDatasetsForPortfolio(
+      sanitizedAdAccounts,
+      authorizedBusinessIds,
+      userAccessToken
+    );
 
     const existing = license.metaConnection;
     const prevTokens = decryptTokens(existing?.tokensEnc);
     const mergedPageTokens = { ...(prevTokens.pageTokens || {}), ...pageTokens };
 
-    const selectedPage =
-      sanitizedPages.find((p) => p.id === existing?.pageId) || sanitizedPages[0] || null;
+    // Auto-select ALL authorized pages and ALL connected IG accounts!
+    const selectedPageIds = sanitizedPages.map((p) => p.id);
+    const selectedIgAccountIds = Array.from(
+      new Set(sanitizedPages.map((p) => p.igAccountId).filter((id): id is string => Boolean(id)))
+    );
+    const primaryPage = sanitizedPages[0] || null;
+    const primaryIgPage = sanitizedPages.find((p) => p.igAccountId) || null;
+
     const selectedAdAccount =
       sanitizedAdAccounts.find((a) => a.id === existing?.adAccountId || a.accountId === existing?.adAccountId) ||
       sanitizedAdAccounts[0] ||
       null;
+    // STRICT: only auto-pick a pixel that actually belongs to the selected ad account or its business portfolio!
     const selectedPixel =
-      sanitizedPixels.find((px) => px.id === existing?.pixelId) ||
-      sanitizedPixels.find((px) => px.adAccountId === selectedAdAccount?.id) ||
-      sanitizedPixels[0] ||
+      sanitizedPixels.find((px) => px.id === existing?.pixelId && (!selectedAdAccount || px.adAccountId === selectedAdAccount.id || (selectedAdAccount.businessId && px.businessId === selectedAdAccount.businessId))) ||
+      sanitizedPixels.find((px) => selectedAdAccount && px.adAccountId === selectedAdAccount.id) ||
+      sanitizedPixels.find((px) => selectedAdAccount?.businessId && px.businessId === selectedAdAccount.businessId) ||
       null;
 
-    const selectedPageToken = selectedPage ? mergedPageTokens[selectedPage.id] || prevTokens.pageAccessToken : undefined;
+    const selectedPageToken = primaryPage ? mergedPageTokens[primaryPage.id] || prevTokens.pageAccessToken : undefined;
     const prevSubs =
       existing?.subscriptions && typeof existing.subscriptions === 'object'
         ? (existing.subscriptions as Record<string, any>)
         : {};
-    let subscriptions: Record<string, any> = { ...prevSubs };
+    const pageSubsMap: Record<string, any> = { ...(prevSubs.pages || {}) };
 
-    const needsSelection = sanitizedPages.length > 1 || sanitizedAdAccounts.length > 1;
-    if (selectedPage && selectedPageToken && sanitizedPages.length === 1) {
-      const subRes = await subscribePageAndIg({
-        pageId: selectedPage.id,
-        pageAccessToken: selectedPageToken,
-        igAccountId: selectedPage.igAccountId,
+    // Subscribe EVERY authorized page and its connected Instagram account immediately
+    for (const p of sanitizedPages) {
+      const pToken = mergedPageTokens[p.id];
+      if (!pToken) continue;
+      pageSubsMap[p.id] = await subscribePageAndIg({
+        pageId: p.id,
+        pageAccessToken: pToken,
+        igAccountId: p.igAccountId,
       });
-      subscriptions = { ...subscriptions, ...subRes };
     }
+    const primarySub = primaryPage ? pageSubsMap[primaryPage.id] || {} : {};
+    const subscriptions: Record<string, any> = { ...prevSubs, ...primarySub, pages: pageSubsMap };
 
     const tokenPayload: StoredMetaTokens = {
       ...prevTokens,
@@ -551,7 +625,7 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
       pageAccessToken: selectedPageToken || prevTokens.pageAccessToken,
     };
 
-    const nextStatus = needsSelection ? 'PENDING_SELECTION' : 'CONNECTED';
+    const nextStatus = 'CONNECTED';
     const tokenExpiresAt =
       expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000) : new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
 
@@ -562,10 +636,12 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
         status: nextStatus,
         metaUserId: meResp?.id ? String(meResp.id) : null,
         metaUserName: meResp?.name ? String(meResp.name) : null,
-        pageId: selectedPage?.id || null,
-        pageName: selectedPage?.name || null,
-        igAccountId: selectedPage?.igAccountId || null,
-        igUsername: selectedPage?.igUsername || null,
+        pageId: primaryPage?.id || null,
+        pageName: primaryPage?.name || null,
+        selectedPageIds,
+        igAccountId: primaryIgPage?.igAccountId || null,
+        igUsername: primaryIgPage?.igUsername || null,
+        selectedIgAccountIds,
         adAccountId: selectedAdAccount?.id || null,
         adAccountName: selectedAdAccount?.name || null,
         pixelId: selectedPixel?.id || null,
@@ -585,10 +661,12 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
         status: nextStatus,
         metaUserId: meResp?.id ? String(meResp.id) : existing?.metaUserId || null,
         metaUserName: meResp?.name ? String(meResp.name) : existing?.metaUserName || null,
-        pageId: selectedPage?.id || null,
-        pageName: selectedPage?.name || null,
-        igAccountId: selectedPage?.igAccountId || null,
-        igUsername: selectedPage?.igUsername || null,
+        pageId: primaryPage?.id || null,
+        pageName: primaryPage?.name || null,
+        selectedPageIds,
+        igAccountId: primaryIgPage?.igAccountId || null,
+        igUsername: primaryIgPage?.igUsername || null,
+        selectedIgAccountIds,
         adAccountId: selectedAdAccount?.id || null,
         adAccountName: selectedAdAccount?.name || null,
         pixelId: selectedPixel?.id || null,
@@ -609,10 +687,8 @@ export async function completeMetaHubOAuthCallback(code: string, stateToken: str
     return {
       ok: true,
       returnUrl: state.returnUrl,
-      status: needsSelection ? 'select_assets' : 'connected',
-      message: needsSelection
-        ? `${sanitizedPages.length} sayfa ve ${sanitizedAdAccounts.length} reklam hesabı bulundu. Lütfen aktif varlıkları seçin.`
-        : `${sanitizedPages.length} sayfa, ${sanitizedAdAccounts.length} reklam hesabı ve ${sanitizedPixels.length} pixel bağlandı.`,
+      status: 'connected',
+      message: `${sanitizedPages.length} sayfa, ${selectedIgAccountIds.length} Instagram hesabı, ${sanitizedAdAccounts.length} reklam hesabı ve ${sanitizedPixels.length} veri seti bağlandı.`,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -642,26 +718,62 @@ export async function fetchMetaHubDatasets(license: ClientLicense, adAccountId?:
 
   const assets = readAvailableAssets(existing.availableAssets);
   const targetAdId = adAccountId ? `act_${normalizeAdAccountId(adAccountId)}` : existing.adAccountId;
+  if (!targetAdId) {
+    return { adAccountId: null, matchingDatasets: [], allDatasets: [] };
+  }
 
-  const pixels = await discoverDatasetsForAdAccounts(assets.adAccounts, accessToken, targetAdId);
+  // Strictly resolve ONLY this target ad account's own business portfolio
+  let adAsset = assets.adAccounts.find((a) => a.id === targetAdId) || null;
+  let targetBizId = adAsset?.businessId || null;
+  if (!targetBizId && tokens.userAccessToken) {
+    try {
+      const info = await graphRequest<{ id: string; name?: string; business?: { id?: string; name?: string } }>({
+        path: targetAdId,
+        accessToken: tokens.userAccessToken,
+        params: { fields: 'id,name,business{id,name}' },
+      });
+      if (info?.business?.id) targetBizId = String(info.business.id);
+    } catch {
+      // ignore
+    }
+  }
+
+  const bizSet = new Set<string>();
+  if (targetBizId) bizSet.add(targetBizId);
+
+  const accountPixels = await discoverDatasetsForPortfolio(
+    adAsset ? [adAsset] : [{ id: targetAdId, accountId: normalizeAdAccountId(targetAdId), name: targetAdId, currency: null, status: null }],
+    bizSet,
+    accessToken,
+    targetAdId
+  );
+
+  // Preserve manually saved pixelId ONLY if it matches the selected ad account
+  const kept = [...accountPixels];
+  if (existing.pixelId && existing.adAccountId === targetAdId && !kept.some((p) => p.id === existing.pixelId)) {
+    kept.unshift({
+      id: existing.pixelId,
+      name: existing.pixelName || `Veri Seti (${existing.pixelId})`,
+      adAccountId: targetAdId,
+      businessId: targetBizId,
+      businessName: adAsset?.businessName || null,
+    });
+  }
+
   await prisma.clientMetaConnection.update({
     where: { licenseId: license.id },
     data: {
       availableAssets: {
         ...assets,
-        pixels,
+        pixels: kept,
       },
     },
   });
 
-  const matchingForAccount = targetAdId
-    ? pixels.filter((p) => p.adAccountId === targetAdId)
-    : pixels;
-
   return {
-    adAccountId: targetAdId || null,
-    matchingDatasets: matchingForAccount,
-    allDatasets: pixels,
+    adAccountId: targetAdId,
+    matchingDatasets: kept,
+    allDatasets: kept,
   };
 }
 
@@ -683,67 +795,116 @@ export async function createMetaHubDataset(
     throw httpError('Veri seti oluşturmak için önce bir Meta Reklam Hesabı seçin.', 400);
   }
 
-  const datasetName = String(input.name || `${license.clientName || 'Okliva'} CRM Veri Seti`).trim().slice(0, 120);
+  const assets = readAvailableAssets(existing.availableAssets);
+  const adAsset = assets.adAccounts.find((a) => a.id === targetAdId) || null;
+  let targetBizId = adAsset?.businessId || null;
+  let targetBizName = adAsset?.businessName || null;
+  if (!targetBizId) {
+    try {
+      const info = await graphRequest<{ id: string; name?: string; business?: { id?: string; name?: string } }>({
+        path: targetAdId,
+        accessToken,
+        params: { fields: 'id,name,business{id,name}' },
+      });
+      if (info?.business?.id) {
+        targetBizId = String(info.business.id);
+        targetBizName = info.business.name ? String(info.business.name) : null;
+      }
+    } catch {
+      // ignore
+    }
+  }
 
+  const datasetName = String(input.name || `${license.clientName || 'Okliva'} CRM Veri Seti`).trim().slice(0, 120);
+  let created: { id?: string; name?: string } | null = null;
+  let firstErr = '';
+
+  // Attempt 1: Create directly under Ad Account
   try {
-    const created = await graphRequest<{ id: string; name?: string }>({
+    created = await graphRequest<{ id: string; name?: string }>({
       path: `${targetAdId}/adspixels`,
       method: 'POST',
       accessToken,
       body: { name: datasetName },
     });
-
-    if (!created?.id) {
-      throw httpError('Meta yeni veri seti ID döndürmedi.', 502);
-    }
-
-    const assets = readAvailableAssets(existing.availableAssets);
-    const adAsset = assets.adAccounts.find((a) => a.id === targetAdId) || null;
-    const newPixel: SanitizedPixelAsset = {
-      id: String(created.id),
-      name: String(created.name || datasetName),
-      adAccountId: targetAdId,
-      businessId: adAsset?.businessId || null,
-      businessName: adAsset?.businessName || null,
-    };
-    const nextPixels = [newPixel, ...assets.pixels.filter((p) => p.id !== newPixel.id)];
-
-    await prisma.clientMetaConnection.update({
-      where: { licenseId: license.id },
-      data: {
-        adAccountId: targetAdId,
-        adAccountName: adAsset?.name || existing.adAccountName,
-        pixelId: newPixel.id,
-        pixelName: newPixel.name,
-        availableAssets: {
-          ...assets,
-          pixels: nextPixels,
-        },
-        lastError: null,
-      },
-    });
-
-    return {
-      dataset: newPixel,
-      status: await getMetaHubConnectionStatus(license),
-    };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/permission|(#10)|(#200)|ads_management|business/i.test(msg)) {
+    firstErr = err instanceof Error ? err.message : String(err);
+  }
+
+  // Attempt 2: Create under Business Portfolio owned_pixels and share with Ad Account
+  if (!created?.id && targetBizId) {
+    try {
+      const bizCreated = await graphRequest<{ id: string; name?: string }>({
+        path: `${encodeURIComponent(targetBizId)}/owned_pixels`,
+        method: 'POST',
+        accessToken,
+        body: { name: datasetName },
+      });
+      if (bizCreated?.id) {
+        created = bizCreated;
+        await graphRequest({
+          path: `${encodeURIComponent(bizCreated.id)}/shared_accounts`,
+          method: 'POST',
+          accessToken,
+          body: {
+            account_id: normalizeAdAccountId(targetAdId),
+            business: targetBizId,
+          },
+        }).catch(() => {});
+      }
+    } catch (err2) {
+      const secondErr = err2 instanceof Error ? err2.message : String(err2);
       throw httpError(
-        `Yeni veri seti oluşturma izni yok (${msg}). '+ Reklam Yönetimi İzni (Dalga 2)' ile yeniden yetkilendirin veya Meta Events Manager'daki mevcut Veri Seti ID'sini manuel girin.`,
-        403
+        `Meta veri seti oluşturulamadı (${firstErr || secondErr}). Meta Events Manager'da oluşturup ID'sini "Manuel Veri Seti / Pixel ID" alanına yapıştırabilir veya "+ Reklam Yönetimi İzni (Dalga 2)" ile yeniden yetkilendirebilirsiniz.`,
+        400
       );
     }
-    throw httpError(`Meta veri seti oluşturulamadı: ${msg}`, 400);
   }
+
+  if (!created?.id) {
+    throw httpError(
+      `Meta veri seti oluşturulamadı (${firstErr || 'yetersiz izin'}). Meta Events Manager'da oluşturup ID'sini manuel girebilir veya "+ Reklam Yönetimi İzni (Dalga 2)" ile yeniden yetkilendirebilirsiniz.`,
+      400
+    );
+  }
+
+  const newPixel: SanitizedPixelAsset = {
+    id: String(created.id),
+    name: String(created.name || datasetName),
+    adAccountId: targetAdId,
+    businessId: targetBizId,
+    businessName: targetBizName,
+  };
+  const nextPixels = [newPixel, ...assets.pixels.filter((p) => p.id !== newPixel.id && p.adAccountId === targetAdId)];
+
+  await prisma.clientMetaConnection.update({
+    where: { licenseId: license.id },
+    data: {
+      adAccountId: targetAdId,
+      adAccountName: adAsset?.name || existing.adAccountName,
+      pixelId: newPixel.id,
+      pixelName: newPixel.name,
+      availableAssets: {
+        ...assets,
+        pixels: nextPixels,
+      },
+      lastError: null,
+    },
+  });
+
+  return {
+    dataset: newPixel,
+    status: await getMetaHubConnectionStatus(license),
+  };
 }
 
 export async function selectMetaHubAssets(
   license: ClientLicense,
   input: {
     pageId?: string;
+    pageIds?: string[];
     igAccountId?: string | null;
+    igAccountIds?: string[];
     adAccountId?: string | null;
     pixelId?: string | null;
     autoCreateDataset?: boolean;
@@ -758,19 +919,41 @@ export async function selectMetaHubAssets(
     existing.subscriptions && typeof existing.subscriptions === 'object'
       ? (existing.subscriptions as Record<string, any>)
       : {};
-  let subscriptions: Record<string, any> = { ...prevSubs };
+  const pageSubsMap: Record<string, any> = { ...(prevSubs.pages || {}) };
 
-  const nextPageId = input.pageId !== undefined ? input.pageId || null : existing.pageId;
-  const pageAsset = assets.pages.find((p) => p.id === nextPageId) || null;
-  const nextPageToken = nextPageId ? tokens.pageTokens?.[nextPageId] || tokens.pageAccessToken : tokens.pageAccessToken;
+  // Multi-page selection (keeps backward compatibility with single pageId)
+  const requestedPageIds =
+    Array.isArray(input.pageIds) && input.pageIds.length > 0
+      ? Array.from(new Set(input.pageIds.map((id) => String(id).trim()).filter(Boolean)))
+      : input.pageId !== undefined
+        ? input.pageId
+          ? [String(input.pageId).trim()]
+          : []
+        : existing.selectedPageIds?.length
+          ? existing.selectedPageIds
+          : existing.pageId
+            ? [existing.pageId]
+            : [];
 
-  const nextIgAccountId =
-    input.igAccountId !== undefined
-      ? input.igAccountId || null
-      : pageAsset
-        ? pageAsset.igAccountId
-        : existing.igAccountId;
-  const nextIgUsername = pageAsset && pageAsset.igAccountId === nextIgAccountId ? pageAsset.igUsername : existing.igUsername;
+  const selectedPages = requestedPageIds
+    .map((id) => assets.pages.find((p) => p.id === id))
+    .filter((p): p is SanitizedPageAsset => Boolean(p));
+
+  const primaryPage = selectedPages[0] || null;
+
+  // Multi-Instagram selection (defaults to all IG accounts connected to selectedPages)
+  const requestedIgIds =
+    Array.isArray(input.igAccountIds) && input.igAccountIds.length > 0
+      ? Array.from(new Set(input.igAccountIds.map((id) => String(id).trim()).filter(Boolean)))
+      : input.igAccountId !== undefined
+        ? input.igAccountId
+          ? [String(input.igAccountId).trim()]
+          : []
+        : Array.from(new Set(selectedPages.map((p) => p.igAccountId).filter((id): id is string => Boolean(id))));
+
+  const primaryIgPage = selectedPages.find((p) => p.igAccountId && requestedIgIds.includes(p.igAccountId)) || null;
+  const primaryIgId = requestedIgIds[0] || null;
+  const primaryIgUsername = primaryIgPage?.igUsername || null;
 
   const normalizedAdId =
     input.adAccountId !== undefined
@@ -780,76 +963,77 @@ export async function selectMetaHubAssets(
       : existing.adAccountId;
   const adAsset = assets.adAccounts.find((a) => a.id === normalizedAdId) || null;
 
-  let nextPixelId = input.pixelId !== undefined ? (input.pixelId ? String(input.pixelId).trim() : null) : existing.pixelId;
-  let pixelAsset = nextPixelId ? assets.pixels.find((px) => px.id === nextPixelId) || null : null;
+  let nextPixelId =
+    input.pixelId !== undefined
+      ? input.pixelId
+        ? String(input.pixelId).trim()
+        : null
+      : existing.pixelId;
+  let nextPixelName: string | null = null;
   let datasetWarning: string | null = null;
-  let nextAvailablePixels = assets.pixels;
+  let nextAvailablePixels = assets.pixels.filter(
+    (p) => !normalizedAdId || p.adAccountId === normalizedAdId || (adAsset?.businessId && p.businessId === adAsset.businessId)
+  );
 
-  if (normalizedAdId && !nextPixelId && tokens.userAccessToken) {
-    const discovered = await discoverDatasetsForAdAccounts(assets.adAccounts, tokens.userAccessToken, normalizedAdId).catch(() => []);
-    if (discovered.length > 0) {
-      nextAvailablePixels = discovered;
-      const match = discovered.find((p) => p.adAccountId === normalizedAdId) || null;
-      if (match) {
-        nextPixelId = match.id;
-        pixelAsset = match;
-      }
-    }
-    if (!nextPixelId && input.autoCreateDataset) {
+  // Explicit clear
+  if (input.pixelId === null || input.pixelId === '') {
+    nextPixelId = null;
+    nextPixelName = null;
+  } else if (nextPixelId) {
+    // STRICT: Look up new pixel name if pixelId changed — NEVER reuse stale existing.pixelName!
+    const matchedAsset = assets.pixels.find((px) => px.id === nextPixelId) || null;
+    if (matchedAsset && matchedAsset.id === nextPixelId && (normalizedAdId === matchedAsset.adAccountId || !matchedAsset.adAccountId)) {
+      nextPixelName = matchedAsset.name;
+    } else if (nextPixelId === existing.pixelId && existing.pixelName) {
+      nextPixelName = existing.pixelName;
+    } else if (tokens.userAccessToken) {
       try {
-        const created = await graphRequest<{ id: string; name?: string }>({
-          path: `${normalizedAdId}/adspixels`,
-          method: 'POST',
+        const lookup = await graphRequest<{ id: string; name?: string }>({
+          path: encodeURIComponent(nextPixelId),
           accessToken: tokens.userAccessToken,
-          body: { name: `${license.clientName || 'Okliva'} CRM Veri Seti` },
+          params: { fields: 'id,name' },
         });
-        if (created?.id) {
-          const newPx: SanitizedPixelAsset = {
-            id: String(created.id),
-            name: String(created.name || `${license.clientName || 'Okliva'} CRM Veri Seti`),
-            adAccountId: normalizedAdId,
-            businessId: adAsset?.businessId || null,
-            businessName: adAsset?.businessName || null,
-          };
-          nextPixelId = newPx.id;
-          pixelAsset = newPx;
-          nextAvailablePixels = [newPx, ...nextAvailablePixels.filter((p) => p.id !== newPx.id)];
-        }
-      } catch (err) {
-        datasetWarning = `Otomatik veri seti oluşturulamadı: ${err instanceof Error ? err.message : String(err)}`;
+        nextPixelName = lookup?.name ? String(lookup.name) : `Veri Seti (${nextPixelId})`;
+      } catch {
+        nextPixelName = `Veri Seti (${nextPixelId})`;
       }
+    } else {
+      nextPixelName = `Veri Seti (${nextPixelId})`;
     }
-  }
 
-  // Allow manually entered Pixel/Dataset ID even if not yet in discovered list
-  if (nextPixelId && !pixelAsset && tokens.userAccessToken) {
+    const manualAsset: SanitizedPixelAsset = {
+      id: nextPixelId,
+      name: nextPixelName,
+      adAccountId: normalizedAdId,
+      businessId: adAsset?.businessId || null,
+      businessName: adAsset?.businessName || null,
+    };
+    nextAvailablePixels = [manualAsset, ...nextAvailablePixels.filter((p) => p.id !== nextPixelId)];
+  } else if (normalizedAdId && input.autoCreateDataset && tokens.userAccessToken) {
     try {
-      const lookup = await graphRequest<{ id: string; name?: string }>({
-        path: encodeURIComponent(nextPixelId),
-        accessToken: tokens.userAccessToken,
-        params: { fields: 'id,name' },
-      });
-      if (lookup?.id) {
-        pixelAsset = {
-          id: String(lookup.id),
-          name: String(lookup.name || lookup.id),
-          adAccountId: normalizedAdId,
-        };
-        nextAvailablePixels = [pixelAsset, ...nextAvailablePixels.filter((p) => p.id !== pixelAsset!.id)];
-      }
-    } catch {
-      // keep manual pixelId as-is
+      const createdRes = await createMetaHubDataset(license, { adAccountId: normalizedAdId });
+      nextPixelId = createdRes.dataset.id;
+      nextPixelName = createdRes.dataset.name;
+      nextAvailablePixels = [createdRes.dataset, ...nextAvailablePixels.filter((p) => p.id !== nextPixelId)];
+    } catch (err) {
+      datasetWarning = err instanceof Error ? err.message : String(err);
     }
   }
 
-  if (nextPageId && nextPageToken) {
-    const subRes = await subscribePageAndIg({
-      pageId: nextPageId,
-      pageAccessToken: nextPageToken,
-      igAccountId: nextIgAccountId,
+  // Subscribe ALL selected pages & their IG accounts
+  for (const p of selectedPages) {
+    const pToken = tokens.pageTokens?.[p.id];
+    if (!pToken) continue;
+    const igToSub = p.igAccountId && requestedIgIds.includes(p.igAccountId) ? p.igAccountId : null;
+    pageSubsMap[p.id] = await subscribePageAndIg({
+      pageId: p.id,
+      pageAccessToken: pToken,
+      igAccountId: igToSub,
     });
-    subscriptions = { ...subscriptions, ...subRes };
   }
+
+  const primarySub = primaryPage ? pageSubsMap[primaryPage.id] || {} : {};
+  const nextPageToken = primaryPage ? tokens.pageTokens?.[primaryPage.id] || tokens.pageAccessToken : tokens.pageAccessToken;
 
   const nextTokens: StoredMetaTokens = {
     ...tokens,
@@ -860,20 +1044,22 @@ export async function selectMetaHubAssets(
     where: { licenseId: license.id },
     data: {
       status: 'CONNECTED',
-      pageId: nextPageId,
-      pageName: pageAsset?.name || existing.pageName,
-      igAccountId: nextIgAccountId,
-      igUsername: nextIgUsername,
+      pageId: primaryPage?.id || null,
+      pageName: primaryPage?.name || null,
+      selectedPageIds: requestedPageIds,
+      igAccountId: primaryIgId,
+      igUsername: primaryIgUsername,
+      selectedIgAccountIds: requestedIgIds,
       adAccountId: normalizedAdId,
-      adAccountName: adAsset?.name || existing.adAccountName,
+      adAccountName: adAsset?.name || (normalizedAdId ? existing.adAccountName : null),
       pixelId: nextPixelId,
-      pixelName: pixelAsset?.name || (nextPixelId ? existing.pixelName || nextPixelId : null),
+      pixelName: nextPixelName,
       availableAssets: {
         ...assets,
         pixels: nextAvailablePixels,
       },
       tokensEnc: encryptConfig(nextTokens),
-      subscriptions,
+      subscriptions: { ...prevSubs, ...primarySub, pages: pageSubsMap },
       lastError: datasetWarning,
     },
   });
@@ -1081,13 +1267,15 @@ export async function syncMetaHubConversations(
   opts: { platform?: 'instagram' | 'messenger' | 'all'; limit?: number } = {}
 ) {
   const conn = await prisma.clientMetaConnection.findUnique({ where: { licenseId: license.id } });
-  if (!conn || !conn.pageId) {
-    throw httpError('Bu lisans için bağlı Facebook Sayfası bulunamadı.', 400);
+  if (!conn) {
+    throw httpError('Bu lisans için bağlı Meta hesabı bulunamadı.', 400);
   }
   const tokens = decryptTokens(conn.tokensEnc);
-  const pageToken = tokens.pageAccessToken || tokens.pageTokens?.[conn.pageId];
-  if (!pageToken) {
-    throw httpError('Sayfa erişim tokenı bulunamadı.', 400);
+  const assets = readAvailableAssets(conn.availableAssets);
+  const pageIds =
+    conn.selectedPageIds?.length > 0 ? conn.selectedPageIds : conn.pageId ? [conn.pageId] : [];
+  if (pageIds.length === 0) {
+    throw httpError('Bu lisans için bağlı Facebook Sayfası bulunamadı.', 400);
   }
 
   const maxConvs = Math.min(25, Math.max(3, Number(opts.limit || 10)));
@@ -1101,6 +1289,7 @@ export async function syncMetaHubConversations(
   const results: Array<{
     platform: 'instagram' | 'messenger';
     channelExternalId: string;
+    accountName: string;
     threadId: string;
     senderId: string;
     senderName: string | null;
@@ -1112,53 +1301,71 @@ export async function syncMetaHubConversations(
     }>;
   }> = [];
 
-  for (const platform of platforms) {
-    if (platform === 'instagram' && !conn.igAccountId) continue;
-    const channelExternalId = platform === 'instagram' ? conn.igAccountId! : conn.pageId!;
+  for (const pId of pageIds) {
+    const pageAsset = assets.pages.find((p) => p.id === pId);
+    const pageToken = tokens.pageTokens?.[pId] || tokens.pageAccessToken;
+    if (!pageToken) continue;
 
-    try {
-      const resp = await graphRequest<{ data?: any[] }>({
-        path: `${encodeURIComponent(conn.pageId!)}/conversations`,
-        accessToken: pageToken,
-        params: {
-          platform,
-          fields: 'id,updated_time,participants,messages.limit(10){id,message,from,to,created_time}',
-          limit: maxConvs,
-        },
-      });
-      for (const conv of resp.data || []) {
-        const participants: any[] = Array.isArray(conv?.participants?.data) ? conv.participants.data : [];
-        const other = participants.find(
-          (p) => String(p?.id || '') !== String(conn.pageId) && String(p?.id || '') !== String(conn.igAccountId)
-        );
-        const senderId = String(other?.id || conv?.id || '');
-        const senderName = other?.name || other?.username || null;
-        const msgsRaw: any[] = Array.isArray(conv?.messages?.data) ? conv.messages.data : [];
-        const messages = msgsRaw
-          .filter((m) => m?.id && String(m?.message || '').trim())
-          .map((m) => {
-            const fromId = String(m?.from?.id || '');
-            const isOutbound = fromId === String(conn.pageId) || fromId === String(conn.igAccountId);
-            return {
-              id: String(m.id),
-              text: String(m.message).trim(),
-              direction: (isOutbound ? 'OUTBOUND' : 'INBOUND') as 'INBOUND' | 'OUTBOUND',
-              timestamp: m.created_time ? String(m.created_time) : null,
-            };
-          });
-        if (messages.length > 0 && senderId) {
-          results.push({
+    const igId = pageAsset?.igAccountId || (pId === conn.pageId ? conn.igAccountId : null);
+    const igSelected =
+      igId &&
+      ((conn.selectedIgAccountIds?.length || 0) === 0 || conn.selectedIgAccountIds.includes(igId));
+
+    for (const platform of platforms) {
+      if (platform === 'instagram' && !igSelected) continue;
+      const channelExternalId = platform === 'instagram' ? igId! : pId;
+      const accountName =
+        platform === 'instagram'
+          ? pageAsset?.igUsername
+            ? `@${pageAsset.igUsername}`
+            : pageAsset?.name || 'Instagram'
+          : pageAsset?.name || pId;
+
+      try {
+        const resp = await graphRequest<{ data?: any[] }>({
+          path: `${encodeURIComponent(pId)}/conversations`,
+          accessToken: pageToken,
+          params: {
             platform,
-            channelExternalId,
-            threadId: senderId,
-            senderId,
-            senderName,
-            messages,
-          });
+            fields: 'id,updated_time,participants,messages.limit(10){id,message,from,to,created_time}',
+            limit: maxConvs,
+          },
+        });
+        for (const conv of resp.data || []) {
+          const participants: any[] = Array.isArray(conv?.participants?.data) ? conv.participants.data : [];
+          const other = participants.find(
+            (p) => String(p?.id || '') !== String(pId) && String(p?.id || '') !== String(igId || '')
+          );
+          const senderId = String(other?.id || conv?.id || '');
+          const senderName = other?.name || other?.username || null;
+          const msgsRaw: any[] = Array.isArray(conv?.messages?.data) ? conv.messages.data : [];
+          const messages = msgsRaw
+            .filter((m) => m?.id && String(m?.message || '').trim())
+            .map((m) => {
+              const fromId = String(m?.from?.id || '');
+              const isOutbound = fromId === String(pId) || fromId === String(igId || '');
+              return {
+                id: String(m.id),
+                text: String(m.message).trim(),
+                direction: (isOutbound ? 'OUTBOUND' : 'INBOUND') as 'INBOUND' | 'OUTBOUND',
+                timestamp: m.created_time ? String(m.created_time) : null,
+              };
+            });
+          if (messages.length > 0 && senderId) {
+            results.push({
+              platform,
+              channelExternalId,
+              accountName,
+              threadId: senderId,
+              senderId,
+              senderName,
+              messages,
+            });
+          }
         }
+      } catch {
+        // skip inaccessible page/platform
       }
-    } catch {
-      // skip platform if inaccessible
     }
   }
 
@@ -1276,6 +1483,40 @@ export async function getMetaHubConnectionStatus(license: ClientLicense) {
   ]);
 
   const scopes = conn?.scopes || [];
+  const assets = conn ? readAvailableAssets(conn.availableAssets) : { pages: [], adAccounts: [], pixels: [] };
+  const selectedPageIds = conn
+    ? conn.selectedPageIds?.length > 0
+      ? conn.selectedPageIds
+      : conn.pageId
+        ? [conn.pageId]
+        : []
+    : [];
+  const selectedIgAccountIds = conn
+    ? conn.selectedIgAccountIds?.length > 0
+      ? conn.selectedIgAccountIds
+      : conn.igAccountId
+        ? [conn.igAccountId]
+        : []
+    : [];
+  const connectedPages = selectedPageIds.map((id) => {
+    const p = assets.pages.find((item) => item.id === id);
+    return {
+      id,
+      name: p?.name || (id === conn?.pageId ? conn?.pageName || id : id),
+      igAccountId: p?.igAccountId || null,
+      igUsername: p?.igUsername || null,
+    };
+  });
+  const connectedIgAccounts = selectedIgAccountIds.map((igId) => {
+    const p = assets.pages.find((item) => item.igAccountId === igId);
+    return {
+      id: igId,
+      username: p?.igUsername || (igId === conn?.igAccountId ? conn?.igUsername || null : null),
+      pageId: p?.id || conn?.pageId || null,
+      pageName: p?.name || conn?.pageName || null,
+    };
+  });
+
   return {
     hubConfigured: Boolean(cfg.metaAppId && cfg.metaAppSecret),
     embeddedSignupConfigured: Boolean(cfg.metaAppId && cfg.metaAppSecret && cfg.metaEmbeddedSignupConfigId),
@@ -1291,8 +1532,12 @@ export async function getMetaHubConnectionStatus(license: ClientLicense) {
           metaUserName: conn.metaUserName,
           pageId: conn.pageId,
           pageName: conn.pageName,
+          selectedPageIds,
+          connectedPages,
           igAccountId: conn.igAccountId,
           igUsername: conn.igUsername,
+          selectedIgAccountIds,
+          connectedIgAccounts,
           wabaId: conn.wabaId,
           phoneNumberId: conn.phoneNumberId,
           displayPhoneNumber: conn.displayPhoneNumber,
@@ -1302,7 +1547,7 @@ export async function getMetaHubConnectionStatus(license: ClientLicense) {
           pixelName: conn.pixelName,
           scopes,
           hasAdsManagement: scopes.includes('ads_management'),
-          availableAssets: readAvailableAssets(conn.availableAssets),
+          availableAssets: assets,
           subscriptions: conn.subscriptions || {},
           tokenExpiresAt: conn.tokenExpiresAt?.toISOString() || null,
           lastWebhookAt: conn.lastWebhookAt?.toISOString() || null,
@@ -1315,8 +1560,12 @@ export async function getMetaHubConnectionStatus(license: ClientLicense) {
           metaUserName: null,
           pageId: null,
           pageName: null,
+          selectedPageIds: [],
+          connectedPages: [],
           igAccountId: null,
           igUsername: null,
+          selectedIgAccountIds: [],
+          connectedIgAccounts: [],
           wabaId: null,
           phoneNumberId: null,
           displayPhoneNumber: null,
@@ -1357,8 +1606,10 @@ export async function disconnectMetaHub(
       metaUserName: null,
       pageId: null,
       pageName: null,
+      selectedPageIds: [],
       igAccountId: null,
       igUsername: null,
+      selectedIgAccountIds: [],
       wabaId: null,
       phoneNumberId: null,
       displayPhoneNumber: null,
@@ -1395,8 +1646,10 @@ export async function disconnectMetaHub(
       status: stillConnected ? existing.status : 'DISCONNECTED',
       pageId: null,
       pageName: null,
+      selectedPageIds: [],
       igAccountId: null,
       igUsername: null,
+      selectedIgAccountIds: [],
       tokensEnc: encryptConfig(tokens),
       subscriptions: subs,
     };
@@ -1420,6 +1673,7 @@ export async function sendMetaHubMessage(
   input: {
     channel: 'WHATSAPP' | 'INSTAGRAM_DM' | 'MESSENGER';
     to: string;
+    channelExternalId?: string;
     text?: string;
     template?: {
       name: string;
@@ -1432,6 +1686,7 @@ export async function sendMetaHubMessage(
   if (!conn) throw httpError('Bu lisans için bağlı Meta hesabı bulunamadı.', 400);
 
   const tokens = decryptTokens(conn.tokensEnc);
+  const assets = readAvailableAssets(conn.availableAssets);
 
   if (input.channel === 'WHATSAPP') {
     if (!conn.phoneNumberId) throw httpError('WhatsApp Cloud API numarası bağlı değil.', 400);
@@ -1465,15 +1720,16 @@ export async function sendMetaHubMessage(
     };
   }
 
-  const pageAccessToken = tokens.pageAccessToken || (conn.pageId ? tokens.pageTokens?.[conn.pageId] : undefined);
-  if (!pageAccessToken) throw httpError('Facebook / Instagram sayfa erişim tokenı bulunamadı.', 400);
   const text = String(input.text || '').trim();
   if (!text) throw httpError('Mesaj metni boş olamaz.', 400);
 
   if (input.channel === 'MESSENGER') {
-    if (!conn.pageId) throw httpError('Facebook Sayfası bağlı değil.', 400);
+    const targetPageId = input.channelExternalId || conn.pageId;
+    if (!targetPageId) throw httpError('Facebook Sayfası bağlı değil.', 400);
+    const pageAccessToken = tokens.pageTokens?.[targetPageId] || tokens.pageAccessToken;
+    if (!pageAccessToken) throw httpError('Facebook sayfa erişim tokenı bulunamadı.', 400);
     const resp = await graphRequest<any>({
-      path: `${encodeURIComponent(conn.pageId)}/messages`,
+      path: `${encodeURIComponent(targetPageId)}/messages`,
       method: 'POST',
       accessToken: pageAccessToken,
       body: {
@@ -1489,9 +1745,16 @@ export async function sendMetaHubMessage(
     };
   }
 
-  // INSTAGRAM_DM
-  const targetNode = conn.igAccountId || conn.pageId;
+  // INSTAGRAM_DM — resolve owning Facebook Page token for the exact IG account!
+  const targetIgId = input.channelExternalId || conn.igAccountId;
+  const ownerPage = targetIgId ? assets.pages.find((p) => p.igAccountId === targetIgId) : null;
+  const ownerPageId = ownerPage?.id || conn.pageId;
+  const targetNode = targetIgId || ownerPageId;
   if (!targetNode) throw httpError('Instagram Business hesabı bağlı değil.', 400);
+  const pageAccessToken =
+    (ownerPageId ? tokens.pageTokens?.[ownerPageId] : undefined) || tokens.pageAccessToken;
+  if (!pageAccessToken) throw httpError('Instagram / sayfa erişim tokenı bulunamadı.', 400);
+
   const resp = await graphRequest<any>({
     path: `${encodeURIComponent(targetNode)}/messages`,
     method: 'POST',
@@ -1850,8 +2113,16 @@ export async function routeMetaWebhookToClients(body: any): Promise<{ matchedCou
   }
 
   const orConditions: any[] = [];
-  if (pageIds.size > 0) orConditions.push({ pageId: { in: Array.from(pageIds) } });
-  if (igAccountIds.size > 0) orConditions.push({ igAccountId: { in: Array.from(igAccountIds) } });
+  if (pageIds.size > 0) {
+    const pArr = Array.from(pageIds);
+    orConditions.push({ pageId: { in: pArr } });
+    orConditions.push({ selectedPageIds: { hasSome: pArr } });
+  }
+  if (igAccountIds.size > 0) {
+    const igArr = Array.from(igAccountIds);
+    orConditions.push({ igAccountId: { in: igArr } });
+    orConditions.push({ selectedIgAccountIds: { hasSome: igArr } });
+  }
   if (wabaIds.size > 0) orConditions.push({ wabaId: { in: Array.from(wabaIds) } });
   if (phoneNumberIds.size > 0) orConditions.push({ phoneNumberId: { in: Array.from(phoneNumberIds) } });
   if (orConditions.length === 0) return { matchedCount: 0 };
@@ -1879,30 +2150,33 @@ export async function routeMetaWebhookToClients(body: any): Promise<{ matchedCou
     const enrichedLeads: EnrichedLead[] = [];
     if (object === 'page') {
       const tokens = decryptTokens(conn.tokensEnc);
-      const pageAccessToken = tokens.pageAccessToken || (conn.pageId ? tokens.pageTokens?.[conn.pageId] : undefined);
-      if (pageAccessToken) {
-        for (const entry of entries) {
-          if (conn.pageId && String(entry?.id || '') !== conn.pageId) continue;
-          for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-            if (change?.field !== 'leadgen') continue;
-            const leadgenId = String(change?.value?.leadgen_id || '');
-            if (!leadgenId) continue;
-            try {
-              const leadData = await graphRequest<any>({
-                path: encodeURIComponent(leadgenId),
-                accessToken: pageAccessToken,
-                params: {
-                  fields:
-                    'id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic,field_data',
-                },
-              });
-              enrichedLeads.push(await normalizeLeadNode(leadData, conn.pageId, pageAccessToken));
-            } catch (err) {
-              console.warn(
-                `[meta-hub] leadgen enrichment failed (${leadgenId}):`,
-                err instanceof Error ? err.message : String(err)
-              );
-            }
+      const allowedPageIds = new Set(
+        conn.selectedPageIds?.length > 0 ? conn.selectedPageIds : conn.pageId ? [conn.pageId] : []
+      );
+      for (const entry of entries) {
+        const entryId = String(entry?.id || '');
+        if (!entryId || (allowedPageIds.size > 0 && !allowedPageIds.has(entryId))) continue;
+        const pageAccessToken = tokens.pageTokens?.[entryId] || tokens.pageAccessToken;
+        if (!pageAccessToken) continue;
+        for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+          if (change?.field !== 'leadgen') continue;
+          const leadgenId = String(change?.value?.leadgen_id || '');
+          if (!leadgenId) continue;
+          try {
+            const leadData = await graphRequest<any>({
+              path: encodeURIComponent(leadgenId),
+              accessToken: pageAccessToken,
+              params: {
+                fields:
+                  'id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic,field_data',
+              },
+            });
+            enrichedLeads.push(await normalizeLeadNode(leadData, entryId, pageAccessToken));
+          } catch (err) {
+            console.warn(
+              `[meta-hub] leadgen enrichment failed (${leadgenId}):`,
+              err instanceof Error ? err.message : String(err)
+            );
           }
         }
       }

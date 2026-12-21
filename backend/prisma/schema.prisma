@@ -1383,10 +1383,12 @@ model ClientMetaConnection {
   status              String        @default("DISCONNECTED")
   metaUserId          String?
   metaUserName        String?
-  pageId              String?
-  pageName            String?
-  igAccountId         String?
-  igUsername          String?
+  pageId               String?
+  pageName             String?
+  selectedPageIds      String[]      @default([])
+  igAccountId          String?
+  igUsername           String?
+  selectedIgAccountIds String[]      @default([])
   wabaId              String?
   phoneNumberId       String?
   displayPhoneNumber  String?
