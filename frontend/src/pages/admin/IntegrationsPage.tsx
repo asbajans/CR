@@ -6,6 +6,7 @@ import { LEAD_STATUS_LABEL, apiError, dateTime, money } from '../../lib/format';
 import { MetaHubPanel } from '../../components/admin/MetaHubPanel';
 import { AiAdsManagerPanel } from '../../components/admin/AiAdsManagerPanel';
 import { DemoLockBanner } from '../../components/DemoLockBanner';
+import { useAppStore } from '../../store/appStore';
 
 type Tab =
   | 'overview'
@@ -164,6 +165,7 @@ const statusTone = (status: string): any => {
 
 export const IntegrationsPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const user = useAppStore((state) => state.user);
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [integrationModal, setIntegrationModal] = useState<any>({ ...emptyIntegration });
   const [formModal, setFormModal] = useState<any>({ ...emptyForm });
@@ -211,8 +213,27 @@ export const IntegrationsPage: React.FC = () => {
     queryFn: async () => (await api.get('/integrations/inbound-events?limit=150')).data.data as any[],
   });
 
+  const demoEnvQuery = useQuery({
+    queryKey: ['public-demo-status'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/public/demo');
+        return (res.data?.data || { enabled: false }) as { enabled?: boolean };
+      } catch {
+        return { enabled: false };
+      }
+    },
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
+  const hideLocalMetaTab = Boolean(
+    user?.demoRestricted || user?.demoMode || demoEnvQuery.data?.enabled
+  );
+
   const diagnosticsQuery = useQuery({
     queryKey: ['meta-diagnostics'],
+    enabled: !hideLocalMetaTab,
     queryFn: async () => (await api.get('/integrations/meta/diagnostics')).data.data as any,
   });
 
@@ -280,6 +301,12 @@ export const IntegrationsPage: React.FC = () => {
     queryClient.invalidateQueries();
   }, [queryClient]);
 
+  useEffect(() => {
+    if (hideLocalMetaTab && activeTab === 'meta') {
+      setActiveTab('metaHub');
+    }
+  }, [hideLocalMetaTab, activeTab]);
+
   const tabs: { key: Tab; label: string }[] = [
     { key: 'overview', label: 'Özet' },
     { key: 'metaHub', label: 'Okliva Meta Hub' },
@@ -288,7 +315,7 @@ export const IntegrationsPage: React.FC = () => {
     { key: 'forms', label: 'Site Formları' },
     { key: 'campaigns', label: 'Kampanyalar' },
     { key: 'events', label: 'Olaylar' },
-    { key: 'meta', label: 'Meta Reklamlar (Yerel)' },
+    ...(!hideLocalMetaTab ? [{ key: 'meta' as Tab, label: 'Meta Reklamlar (Yerel)' }] : []),
   ];
 
   const openIntegration = (item?: any) => {
@@ -682,7 +709,7 @@ export const IntegrationsPage: React.FC = () => {
         </div>
       )}
 
-      {activeTab === 'meta' && (
+      {activeTab === 'meta' && !hideLocalMetaTab && (
         <div className="space-y-6">
           <PageHeader title="Meta Reklamlar & Lead'ler" subtitle="Meta iş ortağı kampanyalarını ve form/Mesaj lead'lerini CRM'ye çekin" />
 

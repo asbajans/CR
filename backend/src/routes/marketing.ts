@@ -378,6 +378,7 @@ publicRouter.post(
           name: demoUser.name,
           email: demoUser.email,
           role: demoUser.role,
+          demoMode: true,
           demoRestricted: true,
         },
         token,
