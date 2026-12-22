@@ -516,6 +516,7 @@ export type LicenseState = {
   panelUrl: string;
   apiBaseUrl: string;
   clientKeyHint: string | null;
+  clinicCode?: string | null;
   clientName: string | null;
   planCode: string | null;
   planName: string | null;
@@ -535,6 +536,7 @@ export type LicenseState = {
     aiAnalysis: boolean;
     pbxIntegration: boolean;
     voiceAiAgent: boolean;
+    mobileApp?: boolean;
   };
   quotas: {
     aiTokensLimit: number | null;

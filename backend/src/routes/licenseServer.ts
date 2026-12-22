@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import QRCode from 'qrcode';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ClientLicense } from '@prisma/client';
 import { z } from 'zod';
@@ -35,6 +36,7 @@ const DEFAULT_ENTITLEMENTS: Record<string, boolean> = {
   aiAnalysis: true,
   pbxIntegration: true,
   voiceAiAgent: true,
+  mobileApp: true,
 };
 
 const DEFAULT_QUOTAS: Record<string, number | null> = {
@@ -53,6 +55,69 @@ function generateClientKey(productCode = 'CRDENT') {
   const b = crypto.randomBytes(4).toString('hex').toUpperCase();
   const c = crypto.randomBytes(6).toString('hex').toUpperCase();
   return `${prefix}-${a}-${b}-${c}`;
+}
+
+export function normalizeClinicCode(raw: string): string {
+  const trMap: Record<string, string> = {
+    ç: 'C',
+    Ç: 'C',
+    ğ: 'G',
+    Ğ: 'G',
+    ı: 'I',
+    İ: 'I',
+    ö: 'O',
+    Ö: 'O',
+    ş: 'S',
+    Ş: 'S',
+    ü: 'U',
+    Ü: 'U',
+  };
+  return String(raw || '')
+    .trim()
+    .split('')
+    .map((ch) => trMap[ch] ?? ch)
+    .join('')
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20);
+}
+
+async function generateClinicCode(clientName: string): Promise<string> {
+  const baseRaw = normalizeClinicCode(clientName).replace(/-/g, '').replace(/(DIS|KLINIGI|KLINIK|DENTAL|CLINIC|ADSM|AGIZ|VE|SAGLIGI|POLIKLINIGI)+$/g, '');
+  const base = (baseRaw || 'KLN').slice(0, 10);
+  const directExists = await prisma.clientLicense.findUnique({ where: { clinicCode: base }, select: { id: true } });
+  if (!directExists && base.length >= 3) return base;
+  for (let i = 0; i < 20; i += 1) {
+    const suffix = String(crypto.randomInt(10, 9999));
+    const candidate = `${base.slice(0, Math.max(2, 20 - suffix.length))}${suffix}`;
+    const exists = await prisma.clientLicense.findUnique({ where: { clinicCode: candidate }, select: { id: true } });
+    if (!exists) return candidate;
+  }
+  return `KLN${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+function normalizeMobileApiUrl(rawUrl?: string | null): string | null {
+  const cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return null;
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  return /\/api$/i.test(cleaned) ? cleaned : `${cleaned}/api`;
+}
+
+// Simple in-memory IP rate limit for clinic code lookup (30 requests / minute)
+const resolveClinicHits = new Map<string, { count: number; resetAt: number }>();
+function checkResolveClinicRateLimit(req: Request): boolean {
+  const ip = String(req.ip || req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const entry = resolveClinicHits.get(ip);
+  if (!entry || now > entry.resetAt) {
+    resolveClinicHits.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 30) return false;
+  entry.count += 1;
+  return true;
 }
 
 function monthStartUtc() {
@@ -244,6 +309,7 @@ publicLicenseRouter.post(
       valid: true,
       status: effectiveStatus,
       productCode: license.productCode,
+      clinicCode: license.clinicCode || null,
       clientName: license.clientName,
       planCode: license.planCode,
       planName: license.planName,
@@ -252,6 +318,118 @@ publicLicenseRouter.post(
       quotas: mergeQuotas(license.quotas),
       usage,
     });
+  })
+);
+
+const handleResolveClinic = asyncHandler(async (req: Request, res: Response) => {
+  if (!checkResolveClinicRateLimit(req)) {
+    return res.status(429).json({
+      valid: false,
+      status: 'RATE_LIMITED',
+      message: 'Çok fazla deneme yaptınız. Lütfen bir dakika sonra tekrar deneyin.',
+    });
+  }
+
+  const rawCode =
+    req.method === 'GET' ? String(req.query?.code || req.query?.clinicCode || '') : String(req.body?.clinicCode || req.body?.code || '');
+  const clinicCode = normalizeClinicCode(rawCode);
+  if (clinicCode.length < 3) {
+    return res.status(400).json({
+      valid: false,
+      status: 'INVALID_CODE',
+      message: 'Geçerli bir klinik kodu girin (en az 3 karakter).',
+    });
+  }
+
+  const license = await prisma.clientLicense.findUnique({ where: { clinicCode } });
+  if (!license) {
+    return res.status(404).json({
+      valid: false,
+      status: 'NOT_FOUND',
+      message: 'Klinik kodu bulunamadı.',
+    });
+  }
+
+  let effectiveStatus = license.status.toUpperCase();
+  if (license.validUntil && license.validUntil.getTime() < Date.now() && effectiveStatus === 'ACTIVE') {
+    effectiveStatus = 'EXPIRED';
+    await prisma.clientLicense
+      .update({ where: { id: license.id }, data: { status: 'EXPIRED' } })
+      .catch(() => {});
+  }
+
+  if (effectiveStatus === 'SUSPENDED') {
+    return res.status(403).json({
+      valid: false,
+      status: 'SUSPENDED',
+      clinicName: license.clientName,
+      message: 'Bu kliniğin lisansı askıya alınmış.',
+    });
+  }
+  if (effectiveStatus === 'EXPIRED') {
+    return res.status(402).json({
+      valid: false,
+      status: 'EXPIRED',
+      clinicName: license.clientName,
+      message: 'Bu kliniğin lisans süresi dolmuş.',
+    });
+  }
+
+  const entitlements = mergeEntitlements(license.entitlements);
+  if (entitlements.mobileApp === false) {
+    return res.status(403).json({
+      valid: false,
+      status: 'MODULE_DISABLED',
+      clinicName: license.clientName,
+      message: 'Bu klinik için mobil uygulama modülü aktif değil.',
+    });
+  }
+
+  const apiBaseUrl = normalizeMobileApiUrl(license.mobileApiUrl || license.instanceUrl || license.lastInstanceUrl);
+  if (!apiBaseUrl) {
+    return res.status(422).json({
+      valid: false,
+      status: 'MISSING_URL',
+      clinicName: license.clientName,
+      message: 'Bu kliniğin sunucu adresi henüz tanımlanmamış.',
+    });
+  }
+
+  // Never expose clientKey here!
+  res.json({
+    valid: true,
+    clinicCode: license.clinicCode,
+    clinicName: license.clientName,
+    apiBaseUrl,
+    status: effectiveStatus,
+    planName: license.planName,
+    entitlements,
+  });
+});
+
+publicLicenseRouter.post('/resolve-clinic', handleResolveClinic);
+publicLicenseRouter.get('/resolve-clinic', handleResolveClinic);
+
+publicLicenseRouter.get(
+  '/clinic-qr',
+  asyncHandler(async (req: Request, res: Response) => {
+    const rawCode = String(req.query?.code || req.query?.clinicCode || '');
+    const clinicCode = normalizeClinicCode(rawCode);
+    if (clinicCode.length < 3) {
+      return res.status(400).json({ success: false, message: 'Geçerli bir klinik kodu girin.' });
+    }
+    const svg = await QRCode.toString(`okliva://clinic/${clinicCode}`, {
+      type: 'svg',
+      width: 260,
+      margin: 2,
+      color: {
+        dark: '#070B14',
+        light: '#FFFFFF',
+      },
+    });
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(svg);
   })
 );
 
@@ -504,6 +682,8 @@ panelLicenseRouter.put(
 
 const licensePayloadSchema = z.object({
   clientName: z.string().trim().min(2).max(200),
+  clinicCode: z.string().trim().max(24).nullable().optional(),
+  mobileApiUrl: z.string().trim().max(300).nullable().optional(),
   productCode: z.string().trim().min(2).max(40).default('CRDENT'),
   contactEmail: z.string().trim().email().nullable().optional().or(z.literal('')),
   contactPhone: z.string().trim().max(40).nullable().optional(),
@@ -572,27 +752,41 @@ panelLicenseRouter.post(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const data = licensePayloadSchema.parse(req.body);
     const validUntil = data.validUntil ? new Date(data.validUntil) : null;
-    const created = await prisma.clientLicense.create({
-      data: {
-        clientKey: generateClientKey(data.productCode),
-        productCode: data.productCode.toUpperCase(),
-        clientName: data.clientName,
-        contactEmail: data.contactEmail || null,
-        contactPhone: data.contactPhone || null,
-        instanceUrl: data.instanceUrl || null,
-        planCode: data.planCode,
-        planName: data.planName,
-        status: data.status,
-        validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null,
-        notes: data.notes || null,
-        entitlements: { ...DEFAULT_ENTITLEMENTS, ...(data.entitlements || {}) },
-        quotas: { ...DEFAULT_QUOTAS, ...(data.quotas || {}) },
-      },
-    });
-    res.status(201).json({
-      success: true,
-      data: { ...created, monthlyUsage: await getMonthlyUsageSummary(created.id) },
-    });
+    const requestedCode = data.clinicCode ? normalizeClinicCode(data.clinicCode) : '';
+    if (data.clinicCode && requestedCode.length < 3) {
+      return res.status(400).json({ success: false, message: 'Klinik kodu en az 3 karakter olmalıdır (harf/rakam).' });
+    }
+    const clinicCode = requestedCode || (await generateClinicCode(data.clientName));
+    try {
+      const created = await prisma.clientLicense.create({
+        data: {
+          clientKey: generateClientKey(data.productCode),
+          clinicCode,
+          mobileApiUrl: data.mobileApiUrl?.trim() || null,
+          productCode: data.productCode.toUpperCase(),
+          clientName: data.clientName,
+          contactEmail: data.contactEmail || null,
+          contactPhone: data.contactPhone || null,
+          instanceUrl: data.instanceUrl || null,
+          planCode: data.planCode,
+          planName: data.planName,
+          status: data.status,
+          validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null,
+          notes: data.notes || null,
+          entitlements: { ...DEFAULT_ENTITLEMENTS, ...(data.entitlements || {}) },
+          quotas: { ...DEFAULT_QUOTAS, ...(data.quotas || {}) },
+        },
+      });
+      res.status(201).json({
+        success: true,
+        data: { ...created, monthlyUsage: await getMonthlyUsageSummary(created.id) },
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
+        return res.status(409).json({ success: false, message: 'Bu klinik kodu başka bir lisans tarafından kullanılıyor.' });
+      }
+      throw error;
+    }
   })
 );
 
@@ -606,28 +800,46 @@ panelLicenseRouter.put(
     const validUntil =
       data.validUntil === undefined ? existing.validUntil : data.validUntil ? new Date(data.validUntil) : null;
 
-    const updated = await prisma.clientLicense.update({
-      where: { id: existing.id },
-      data: {
-        ...(data.clientName !== undefined ? { clientName: data.clientName } : {}),
-        ...(data.productCode !== undefined ? { productCode: data.productCode.toUpperCase() } : {}),
-        ...(data.contactEmail !== undefined ? { contactEmail: data.contactEmail || null } : {}),
-        ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone || null } : {}),
-        ...(data.instanceUrl !== undefined ? { instanceUrl: data.instanceUrl || null } : {}),
-        ...(data.planCode !== undefined ? { planCode: data.planCode } : {}),
-        ...(data.planName !== undefined ? { planName: data.planName } : {}),
-        ...(data.status !== undefined ? { status: data.status } : {}),
-        validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null,
-        ...(data.notes !== undefined ? { notes: data.notes || null } : {}),
-        ...(data.entitlements ? { entitlements: { ...mergeEntitlements(existing.entitlements), ...data.entitlements } } : {}),
-        ...(data.quotas ? { quotas: { ...mergeQuotas(existing.quotas), ...data.quotas } } : {}),
-      },
-    });
+    let nextClinicCode: string | null | undefined = undefined;
+    if (data.clinicCode !== undefined) {
+      const normalized = data.clinicCode ? normalizeClinicCode(data.clinicCode) : '';
+      if (data.clinicCode && normalized.length < 3) {
+        return res.status(400).json({ success: false, message: 'Klinik kodu en az 3 karakter olmalıdır (harf/rakam).' });
+      }
+      nextClinicCode = normalized || null;
+    }
 
-    res.json({
-      success: true,
-      data: { ...updated, monthlyUsage: await getMonthlyUsageSummary(updated.id) },
-    });
+    try {
+      const updated = await prisma.clientLicense.update({
+        where: { id: existing.id },
+        data: {
+          ...(data.clientName !== undefined ? { clientName: data.clientName } : {}),
+          ...(nextClinicCode !== undefined ? { clinicCode: nextClinicCode } : {}),
+          ...(data.mobileApiUrl !== undefined ? { mobileApiUrl: data.mobileApiUrl?.trim() || null } : {}),
+          ...(data.productCode !== undefined ? { productCode: data.productCode.toUpperCase() } : {}),
+          ...(data.contactEmail !== undefined ? { contactEmail: data.contactEmail || null } : {}),
+          ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone || null } : {}),
+          ...(data.instanceUrl !== undefined ? { instanceUrl: data.instanceUrl || null } : {}),
+          ...(data.planCode !== undefined ? { planCode: data.planCode } : {}),
+          ...(data.planName !== undefined ? { planName: data.planName } : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          validUntil: validUntil && !Number.isNaN(validUntil.getTime()) ? validUntil : null,
+          ...(data.notes !== undefined ? { notes: data.notes || null } : {}),
+          ...(data.entitlements ? { entitlements: { ...mergeEntitlements(existing.entitlements), ...data.entitlements } } : {}),
+          ...(data.quotas ? { quotas: { ...mergeQuotas(existing.quotas), ...data.quotas } } : {}),
+        },
+      });
+
+      res.json({
+        success: true,
+        data: { ...updated, monthlyUsage: await getMonthlyUsageSummary(updated.id) },
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
+        return res.status(409).json({ success: false, message: 'Bu klinik kodu başka bir lisans tarafından kullanılıyor.' });
+      }
+      throw error;
+    }
   })
 );
 

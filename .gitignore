@@ -8,3 +8,5 @@ build/
 .DS_Store
 coverage/
 *.tsbuildinfo
+mobile/.expo/
+.expo/

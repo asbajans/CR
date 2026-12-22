@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Activity, PauseCircle, PlayCircle, Settings2 } from 'lucide-react';
+import { Copy, KeyRound, Plus, QrCode, RefreshCw, ShieldCheck, Trash2, Activity, PauseCircle, PlayCircle, Settings2 } from 'lucide-react';
 import { apiErrorMessage, contentApi } from '../../lib/api';
 import type { ClientLicense, ClientLicenseUsageEvent, LicenseEntitlements, LicenseQuotas } from '../../types';
 
@@ -14,6 +14,7 @@ const FEATURE_LABELS: Record<keyof LicenseEntitlements, string> = {
   aiAnalysis: 'AI Konuşma/Çağrı Analizi',
   pbxIntegration: 'Santral (Asterisk/Twilio/Zadarma)',
   voiceAiAgent: 'Sesli AI Ajan',
+  mobileApp: 'Mobil Uygulama',
 };
 
 const PLAN_PRESETS: Record<
@@ -33,6 +34,7 @@ const PLAN_PRESETS: Record<
       aiAnalysis: false,
       pbxIntegration: false,
       voiceAiAgent: false,
+      mobileApp: true,
     },
     quotas: {
       aiTokensLimit: 100_000,
@@ -57,6 +59,7 @@ const PLAN_PRESETS: Record<
       aiAnalysis: true,
       pbxIntegration: false,
       voiceAiAgent: false,
+      mobileApp: true,
     },
     quotas: {
       aiTokensLimit: 1_000_000,
@@ -81,6 +84,7 @@ const PLAN_PRESETS: Record<
       aiAnalysis: true,
       pbxIntegration: true,
       voiceAiAgent: true,
+      mobileApp: true,
     },
     quotas: {
       aiTokensLimit: 3_000_000,
@@ -97,6 +101,8 @@ const PLAN_PRESETS: Record<
 const emptyForm = () => ({
   id: '',
   clientName: '',
+  clinicCode: '',
+  mobileApiUrl: '',
   contactEmail: '',
   contactPhone: '',
   instanceUrl: '',
@@ -134,6 +140,7 @@ export default function PanelLicensesPage() {
     metaHubPublicUrl: 'https://okliva.com.tr',
   });
   const [form, setForm] = useState(emptyForm);
+  const [qrModal, setQrModal] = useState<{ clinicName: string; clinicCode: string } | null>(null);
   const [usageModal, setUsageModal] = useState<{
     license: ClientLicense | null;
     events: ClientLicenseUsageEvent[];
@@ -237,6 +244,8 @@ export default function PanelLicensesPage() {
     setForm({
       id: lic.id,
       clientName: lic.clientName,
+      clinicCode: lic.clinicCode || '',
+      mobileApiUrl: lic.mobileApiUrl || '',
       contactEmail: lic.contactEmail || '',
       contactPhone: lic.contactPhone || '',
       instanceUrl: lic.instanceUrl || lic.lastInstanceUrl || '',
@@ -259,6 +268,8 @@ export default function PanelLicensesPage() {
     try {
       const payload = {
         clientName: form.clientName.trim(),
+        clinicCode: form.clinicCode.trim().toUpperCase() || null,
+        mobileApiUrl: form.mobileApiUrl.trim() || null,
         contactEmail: form.contactEmail.trim() || null,
         contactPhone: form.contactPhone.trim() || null,
         instanceUrl: form.instanceUrl.trim() || null,
@@ -614,6 +625,37 @@ export default function PanelLicensesPage() {
                     </span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {lic.clinicCode && (
+                      <>
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-primary/15 px-2.5 py-1 font-mono font-semibold text-primary">
+                          Mobil Kod: {lic.clinicCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyKey(lic.clinicCode!)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-primary/30 px-2 py-1 text-primary hover:bg-primary/10"
+                          title="Klinik kodunu kopyala"
+                        >
+                          <Copy className="h-3.5 w-3.5" /> Kodu Kopyala
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQrModal({ clinicName: lic.clientName, clinicCode: lic.clinicCode! })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 py-1 text-primary hover:bg-primary/20"
+                          title="Taranabilir QR kodu göster"
+                        >
+                          <QrCode className="h-3.5 w-3.5" /> QR Göster
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyKey(`okliva://clinic/${lic.clinicCode}`)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-secondary"
+                          title="Mobil QR / Deep Link adresini kopyala"
+                        >
+                          QR Link
+                        </button>
+                      </>
+                    )}
                     <code className="rounded-lg bg-secondary px-2.5 py-1 font-mono text-foreground">{lic.clientKey}</code>
                     <button
                       type="button"
@@ -782,6 +824,29 @@ export default function PanelLicensesPage() {
                     value={form.instanceUrl}
                     onChange={(e) => setForm({ ...form, instanceUrl: e.target.value })}
                     placeholder="https://saatci.asb.web.tr"
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Mobil Klinik Kodu (boş = otomatik)
+                  </label>
+                  <input
+                    value={form.clinicCode}
+                    onChange={(e) => setForm({ ...form, clinicCode: e.target.value.toUpperCase() })}
+                    placeholder="SAATCI"
+                    maxLength={20}
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">
+                    Mobil API URL (opsiyonel)
+                  </label>
+                  <input
+                    value={form.mobileApiUrl}
+                    onChange={(e) => setForm({ ...form, mobileApiUrl: e.target.value })}
+                    placeholder="Boşsa Kurulum URL/api kullanılır"
                     className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
                   />
                 </div>
@@ -976,6 +1041,44 @@ export default function PanelLicensesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {qrModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-xl">
+            <h2 className="text-lg font-bold">{qrModal.clinicName}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Okliva mobil uygulamasında &quot;QR Kod Okut&quot; seçeneğiyle tarayın.
+            </p>
+            <img
+              src={`/api/v1/licenses/clinic-qr?code=${encodeURIComponent(qrModal.clinicCode)}`}
+              alt={`Klinik QR ${qrModal.clinicCode}`}
+              className="mx-auto mt-4 h-64 w-64 rounded-2xl border border-border bg-white p-3"
+            />
+            <div className="mt-4 rounded-xl bg-secondary px-4 py-2 font-mono text-lg font-bold tracking-widest text-foreground">
+              {qrModal.clinicCode}
+            </div>
+            <div className="mt-2 text-[11px] text-muted-foreground break-all">
+              okliva://clinic/{qrModal.clinicCode}
+            </div>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => copyKey(`okliva://clinic/${qrModal.clinicCode}`)}
+                className="btn-secondary !px-4 !py-2 text-xs"
+              >
+                <Copy className="h-3.5 w-3.5" /> Linki Kopyala
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrModal(null)}
+                className="btn-primary !px-5 !py-2 text-xs"
+              >
+                Kapat
+              </button>
+            </div>
           </div>
         </div>
       )}

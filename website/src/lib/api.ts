@@ -211,6 +211,8 @@ export const contentApi = {
   },
   licenseCreate: async (payload: {
     clientName: string;
+    clinicCode?: string | null;
+    mobileApiUrl?: string | null;
     productCode?: string;
     contactEmail?: string;
     contactPhone?: string;
@@ -230,6 +232,8 @@ export const contentApi = {
     id: string,
     payload: Partial<{
       clientName: string;
+      clinicCode: string | null;
+      mobileApiUrl: string | null;
       contactEmail: string | null;
       contactPhone: string | null;
       instanceUrl: string | null;

@@ -36,9 +36,12 @@ import { publicMetaHubRouter } from './routes/metaHub';
 import telephonyRoutes from './routes/telephony';
 import licenseRoutes from './routes/license';
 import metaHubClientRoutes from './routes/metaHubClient';
+import notificationRoutes from './routes/notifications';
+import mobileRoutes from './routes/mobile';
 import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
 import { startBlogAutomationJob } from './lib/blogAutomation';
+import { startAppointmentReminderJob } from './services/pushNotifications';
 
 dotenv.config();
 
@@ -114,6 +117,8 @@ app.use('/api/messaging', messagingRoutes);
 app.use('/api/telephony', telephonyRoutes);
 app.use('/api/license', licenseRoutes);
 app.use('/api/meta-hub', metaHubClientRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/mobile', mobileRoutes);
 app.use('/api/public/forms', publicFormsRouter);
 app.use('/api/public', publicMarketingRouter);
 app.use('/api/v1/licenses', publicLicenseRouter);
@@ -135,6 +140,7 @@ async function start() {
     console.log(`Okliva Backend running on http://localhost:${PORT}`);
     startMetaLeadSyncJob();
     startBlogAutomationJob();
+    startAppointmentReminderJob();
   });
 }
 

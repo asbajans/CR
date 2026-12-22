@@ -151,6 +151,7 @@ export type LicenseEntitlements = {
   aiAnalysis: boolean;
   pbxIntegration: boolean;
   voiceAiAgent: boolean;
+  mobileApp: boolean;
 };
 
 export type LicenseQuotas = {
@@ -185,6 +186,8 @@ export type ClientMetaConnectionSummary = {
 export type ClientLicense = {
   id: string;
   clientKey: string;
+  clinicCode?: string | null;
+  mobileApiUrl?: string | null;
   productCode: string;
   clientName: string;
   contactEmail?: string | null;
