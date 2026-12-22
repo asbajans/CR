@@ -30,6 +30,7 @@ const STATUS_LABEL: Record<string, { text: string; tone: 'green' | 'amber' | 're
 
 export const LicenseTab: React.FC = () => {
   const queryClient = useQueryClient();
+  const isDemoLocked = useIsDemoLocked();
   const [clientName, setClientName] = useState('');
   const [clientKey, setClientKey] = useState('');
   const [saving, setSaving] = useState(false);
@@ -78,7 +79,6 @@ export const LicenseTab: React.FC = () => {
   if (!lic) return null;
 
   const badge = STATUS_LABEL[lic.status] || STATUS_LABEL.UNCONFIGURED;
-  const isDemoLocked = useIsDemoLocked();
 
   return (
     <div className="max-w-3xl space-y-6">
