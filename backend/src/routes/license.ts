@@ -15,11 +15,19 @@ router.get(
   asyncHandler(async (req: AuthRequest, res: Response) => {
     const state = await getLicenseState();
     const demoRestricted = isDemoRestrictedUser(req.user);
+    if (state.configured && !state.clinicCode && !demoRestricted) {
+      void verifyLicenseWithOkliva().catch(() => {});
+    }
+    const envClinicCode = String(process.env.MOBILE_CLINIC_CODE || '').trim().toUpperCase() || null;
+    const effectiveState = {
+      ...state,
+      clinicCode: state.clinicCode || envClinicCode,
+    };
     res.json({
       success: true,
       data: demoRestricted
-        ? { ...state, clientKeyHint: null, demoRestricted: true }
-        : { ...state, demoRestricted: false },
+        ? { ...effectiveState, clientKeyHint: null, demoRestricted: true }
+        : { ...effectiveState, demoRestricted: false },
     });
   })
 );

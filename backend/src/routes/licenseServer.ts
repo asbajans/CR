@@ -683,6 +683,7 @@ panelLicenseRouter.put(
 const licensePayloadSchema = z.object({
   clientName: z.string().trim().min(2).max(200),
   clinicCode: z.string().trim().max(24).nullable().optional(),
+  autoGenerateClinicCode: z.boolean().optional(),
   mobileApiUrl: z.string().trim().max(300).nullable().optional(),
   productCode: z.string().trim().min(2).max(40).default('CRDENT'),
   contactEmail: z.string().trim().email().nullable().optional().or(z.literal('')),
@@ -801,7 +802,9 @@ panelLicenseRouter.put(
       data.validUntil === undefined ? existing.validUntil : data.validUntil ? new Date(data.validUntil) : null;
 
     let nextClinicCode: string | null | undefined = undefined;
-    if (data.clinicCode !== undefined) {
+    if (data.autoGenerateClinicCode) {
+      nextClinicCode = await generateClinicCode(data.clientName || existing.clientName);
+    } else if (data.clinicCode !== undefined) {
       const normalized = data.clinicCode ? normalizeClinicCode(data.clinicCode) : '';
       if (data.clinicCode && normalized.length < 3) {
         return res.status(400).json({ success: false, message: 'Klinik kodu en az 3 karakter olmalıdır (harf/rakam).' });

@@ -141,6 +141,9 @@ export default function PanelLicensesPage() {
   });
   const [form, setForm] = useState(emptyForm);
   const [qrModal, setQrModal] = useState<{ clinicName: string; clinicCode: string } | null>(null);
+  const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
+  const [inlineCodeDraft, setInlineCodeDraft] = useState('');
+  const [codeSavingId, setCodeSavingId] = useState<string | null>(null);
   const [usageModal, setUsageModal] = useState<{
     license: ClientLicense | null;
     events: ClientLicenseUsageEvent[];
@@ -216,6 +219,33 @@ export default function PanelLicensesPage() {
       await load();
     } catch (err) {
       setError(apiErrorMessage(err));
+    }
+  };
+
+  const saveInlineClinicCode = async (lic: ClientLicense, autoGenerate = false) => {
+    const trimmed = inlineCodeDraft.trim().toUpperCase();
+    if (!autoGenerate && trimmed.length < 3) {
+      setError('Klinik kodu en az 3 karakter olmalıdır.');
+      return;
+    }
+    setCodeSavingId(lic.id);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await contentApi.licenseUpdate(
+        lic.id,
+        autoGenerate ? { autoGenerateClinicCode: true } : { clinicCode: trimmed }
+      );
+      setEditingCodeId(null);
+      setInlineCodeDraft('');
+      setNotice(
+        `${lic.clientName} için Mobil Klinik Kodu atandı: ${updated.clinicCode || trimmed}`
+      );
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setCodeSavingId(null);
     }
   };
 
@@ -625,37 +655,6 @@ export default function PanelLicensesPage() {
                     </span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {lic.clinicCode && (
-                      <>
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-primary/15 px-2.5 py-1 font-mono font-semibold text-primary">
-                          Mobil Kod: {lic.clinicCode}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => copyKey(lic.clinicCode!)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-primary/30 px-2 py-1 text-primary hover:bg-primary/10"
-                          title="Klinik kodunu kopyala"
-                        >
-                          <Copy className="h-3.5 w-3.5" /> Kodu Kopyala
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setQrModal({ clinicName: lic.clientName, clinicCode: lic.clinicCode! })}
-                          className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 py-1 text-primary hover:bg-primary/20"
-                          title="Taranabilir QR kodu göster"
-                        >
-                          <QrCode className="h-3.5 w-3.5" /> QR Göster
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyKey(`okliva://clinic/${lic.clinicCode}`)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 hover:bg-secondary"
-                          title="Mobil QR / Deep Link adresini kopyala"
-                        >
-                          QR Link
-                        </button>
-                      </>
-                    )}
                     <code className="rounded-lg bg-secondary px-2.5 py-1 font-mono text-foreground">{lic.clientKey}</code>
                     <button
                       type="button"
@@ -669,6 +668,94 @@ export default function PanelLicensesPage() {
                     )}
                     {lic.lastHeartbeatAt && (
                       <span>· Son Bağlantı: {new Date(lic.lastHeartbeatAt).toLocaleString('tr-TR')}</span>
+                    )}
+                  </div>
+
+                  {/* Direct Mobil Klinik Kodu assignment bar */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2 text-xs">
+                    <span className="font-semibold text-foreground">Mobil Klinik Kodu:</span>
+                    {lic.clinicCode && editingCodeId !== lic.id ? (
+                      <>
+                        <code className="rounded-lg bg-primary/15 px-2.5 py-1 font-mono text-sm font-bold tracking-wider text-primary">
+                          {lic.clinicCode}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => setQrModal({ clinicName: lic.clientName, clinicCode: lic.clinicCode! })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 font-semibold text-primary hover:bg-primary/25"
+                        >
+                          <QrCode className="h-3.5 w-3.5" /> QR Göster
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyKey(lic.clinicCode!)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 hover:bg-secondary"
+                        >
+                          <Copy className="h-3 w-3" /> Kopyala
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCodeId(lic.id);
+                            setInlineCodeDraft(lic.clinicCode || '');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 hover:bg-secondary"
+                        >
+                          Değiştir
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {!lic.clinicCode && (
+                          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-medium text-amber-500">
+                            Atanmadı
+                          </span>
+                        )}
+                        <input
+                          value={editingCodeId === lic.id ? inlineCodeDraft : ''}
+                          onFocus={() => {
+                            if (editingCodeId !== lic.id) {
+                              setEditingCodeId(lic.id);
+                              setInlineCodeDraft(lic.clinicCode || '');
+                            }
+                          }}
+                          onChange={(e) => {
+                            setEditingCodeId(lic.id);
+                            setInlineCodeDraft(e.target.value.toUpperCase());
+                          }}
+                          placeholder="Örn. SAATCI"
+                          maxLength={20}
+                          className="w-36 rounded-lg border border-border bg-background px-2.5 py-1 font-mono text-xs uppercase text-foreground"
+                        />
+                        <button
+                          type="button"
+                          disabled={codeSavingId === lic.id}
+                          onClick={() => saveInlineClinicCode(lic, false)}
+                          className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                        >
+                          {codeSavingId === lic.id ? '...' : 'Kodu Kaydet'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={codeSavingId === lic.id}
+                          onClick={() => saveInlineClinicCode(lic, true)}
+                          className="rounded-lg border border-primary/40 bg-background px-2.5 py-1 font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
+                        >
+                          Otomatik Üret
+                        </button>
+                        {lic.clinicCode && editingCodeId === lic.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCodeId(null);
+                              setInlineCodeDraft('');
+                            }}
+                            className="rounded-lg border border-border px-2 py-1 hover:bg-secondary"
+                          >
+                            İptal
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -819,15 +906,6 @@ export default function PanelLicensesPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground">Kurulum URL</label>
-                  <input
-                    value={form.instanceUrl}
-                    onChange={(e) => setForm({ ...form, instanceUrl: e.target.value })}
-                    placeholder="https://saatci.asb.web.tr"
-                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
                   <label className="text-xs font-medium text-muted-foreground">
                     Mobil Klinik Kodu (boş = otomatik)
                   </label>
@@ -837,6 +915,15 @@ export default function PanelLicensesPage() {
                     placeholder="SAATCI"
                     maxLength={20}
                     className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">Kurulum URL</label>
+                  <input
+                    value={form.instanceUrl}
+                    onChange={(e) => setForm({ ...form, instanceUrl: e.target.value })}
+                    placeholder="https://saatci.asb.web.tr"
+                    className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
                   />
                 </div>
                 <div>

@@ -233,6 +233,7 @@ export const contentApi = {
     payload: Partial<{
       clientName: string;
       clinicCode: string | null;
+      autoGenerateClinicCode: boolean;
       mobileApiUrl: string | null;
       contactEmail: string | null;
       contactPhone: string | null;
