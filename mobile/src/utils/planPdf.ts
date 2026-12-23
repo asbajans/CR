@@ -38,13 +38,13 @@ export async function shareTreatmentPlanPdf(plan: TreatmentPlanDetail, clinicNam
       </style>
     </head>
     <body>
-      <h1>${clinicName || 'Okliva Diş Kliniği'}</h1>
+      <h1>${clinicName || 'Okliva CRM'}</h1>
       <div class="muted">Hizmet / Teklif Özeti · Müşteri: <strong>${patientName}</strong>${plan.doctor?.name ? ` · Sorumlu: ${plan.doctor.name}` : ''}</div>
       <table>
         <thead>
           <tr>
             <th>#</th>
-            <th>Diş</th>
+            <th>Kod</th>
             <th>İşlem</th>
             <th style="text-align:center;">Adet</th>
             <th style="text-align:right;">Tutar</th>
@@ -67,7 +67,7 @@ export async function shareTreatmentPlanPdf(plan: TreatmentPlanDetail, clinicNam
   if (canShare) {
     await Sharing.shareAsync(uri, {
       mimeType: 'application/pdf',
-      dialogTitle: 'Tedavi Planı PDF',
+      dialogTitle: 'Teklif Özeti PDF',
     });
   }
 }

@@ -21,7 +21,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: true,
     bundleIdentifier: 'tr.com.okliva.mobile',
     infoPlist: {
-      NSCameraUsageDescription: 'Klinik QR kodunu okutmak için kamera izni gereklidir.',
+      NSCameraUsageDescription: 'Kurum QR kodunu okutmak için kamera izni gereklidir.',
       NSMicrophoneUsageDescription: 'Uygulama içi santral aramaları için mikrofon izni gereklidir.',
       NSFaceIDUsageDescription: 'Okliva uygulamasına hızlı ve güvenli giriş için Face ID kullanılır.',
       UIBackgroundModes: ['audio', 'voip', 'remote-notification'],
@@ -57,7 +57,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       'expo-camera',
       {
-        cameraPermission: 'Klinik QR kodunu okutmak için kamera izni gereklidir.',
+        cameraPermission: 'Kurum QR kodunu okutmak için kamera izni gereklidir.',
       },
     ],
     [
