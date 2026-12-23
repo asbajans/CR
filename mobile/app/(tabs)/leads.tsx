@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Linking,
   RefreshControl,
@@ -55,6 +55,29 @@ export default function LeadsScreen() {
   const [form, setForm] = useState({ name: '', phone: '', email: '', source: 'WhatsApp', description: '' });
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'danger' } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [dupCheck, setDupCheck] = useState<{ leads: any[]; patients: any[] } | null>(null);
+
+  useEffect(() => {
+    if (!createOpen) {
+      setDupCheck(null);
+      return;
+    }
+    const digits = form.phone.replace(/\D/g, '');
+    if (digits.length < 7) {
+      setDupCheck(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      clinicApi
+        .get('/leads/check-duplicate', { params: { phone: form.phone.trim() } })
+        .then((res) => {
+          const d = res.data?.data;
+          setDupCheck(d?.hasDuplicates ? { leads: d.leads || [], patients: d.patients || [] } : null);
+        })
+        .catch(() => setDupCheck(null));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [createOpen, form.phone]);
 
   const showToast = (msg: string, tone: 'success' | 'danger' = 'success') => {
     setToast({ msg, tone });
@@ -73,28 +96,42 @@ export default function LeadsScreen() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { duplicateAction?: 'attach' | 'create_new'; targetLeadId?: string }) => {
       if (form.name.trim().length < 2 || form.phone.trim().length < 5) {
         throw new Error('Ad ve telefon gereklidir.');
       }
-      await clinicApi.post('/leads', {
+      const res = await clinicApi.post('/leads', {
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim() || undefined,
         source: form.source,
         description: form.description.trim() || undefined,
+        duplicateAction: opts?.duplicateAction,
+        targetLeadId: opts?.targetLeadId,
       });
+      return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       hapticSuccess();
       setCreateOpen(false);
+      setDupCheck(null);
       setForm({ name: '', phone: '', email: '', source: 'WhatsApp', description: '' });
       setFormError(null);
-      showToast(t('leads.created'), 'success');
+      showToast(res?.meta?.attached ? t('leads.attached') : t('leads.created'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['leads'] });
       void queryClient.invalidateQueries({ queryKey: ['mobile-today'] });
     },
-    onError: (err) => setFormError(apiErrorMessage(err, t('common.error'))),
+    onError: (err: any) => {
+      const resp = err?.response?.data;
+      if (resp?.code === 'DUPLICATE_PHONE') {
+        setDupCheck({
+          leads: resp?.data?.leads || [],
+          patients: resp?.data?.patients || [],
+        });
+        return;
+      }
+      setFormError(apiErrorMessage(err, t('common.error')));
+    },
   });
 
   return (
@@ -182,6 +219,14 @@ export default function LeadsScreen() {
                     <Text style={typography.caption}>
                       {lead.source} · {lead.phone}
                     </Text>
+                    {(lead._count?.submissions ?? 0) > 1 ? (
+                      <View style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+                        <Badge
+                          label={t('leads.submissionsCount', { count: lead._count!.submissions })}
+                          tone="accent"
+                        />
+                      </View>
+                    ) : null}
                     {lead.callbackAt ? (
                       <Text style={styles.callbackText}>
                         Geri ara: {formatDateShort(lead.callbackAt, i18n.language)}
@@ -243,12 +288,58 @@ export default function LeadsScreen() {
             multiline
             style={{ minHeight: 64, textAlignVertical: 'top' }}
           />
-          <Button
-            title={t('common.save')}
-            loading={createMutation.isPending}
-            onPress={() => createMutation.mutate()}
-            style={{ marginTop: spacing.xs }}
-          />
+          {dupCheck ? (
+            <View style={styles.dupBox}>
+              <Text style={styles.dupTitle}>{t('leads.duplicateWarning')}</Text>
+              {dupCheck.leads.map((l: any) => (
+                <View key={l.id} style={styles.dupRow}>
+                  <Text style={styles.dupText} numberOfLines={2}>
+                    {l.name} · {l.phone} · {l.source}
+                  </Text>
+                  <View style={styles.dupActions}>
+                    <Button
+                      title={t('leads.openExisting')}
+                      variant="secondary"
+                      compact
+                      onPress={() => {
+                        setCreateOpen(false);
+                        router.push(`/lead/${l.id}` as any);
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                    <Button
+                      title={t('leads.attachExisting')}
+                      compact
+                      loading={createMutation.isPending}
+                      onPress={() => createMutation.mutate({ duplicateAction: 'attach', targetLeadId: l.id })}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                </View>
+              ))}
+              {dupCheck.patients.map((p: any) => (
+                <Text key={p.id} style={styles.dupPatient}>
+                  {t('leads.existingPatient')}: {p.name} {p.surname} ({p.hastaNo})
+                </Text>
+              ))}
+            </View>
+          ) : null}
+          {dupCheck?.leads?.length ? (
+            <Button
+              title={t('leads.createSeparate')}
+              variant="secondary"
+              loading={createMutation.isPending}
+              onPress={() => createMutation.mutate({ duplicateAction: 'create_new' })}
+              style={{ marginTop: spacing.xs }}
+            />
+          ) : (
+            <Button
+              title={t('common.save')}
+              loading={createMutation.isPending}
+              onPress={() => createMutation.mutate(undefined)}
+              style={{ marginTop: spacing.xs }}
+            />
+          )}
         </ScrollView>
       </BottomSheetModal>
     </Screen>
@@ -310,5 +401,38 @@ const styles = StyleSheet.create({
     backgroundColor: colors.cardElevated,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  dupBox: {
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: colors.warningSoft,
+    gap: spacing.xs,
+  },
+  dupTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.warning,
+  },
+  dupRow: {
+    gap: 6,
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.card,
+  },
+  dupText: {
+    fontSize: 12,
+    color: colors.textPrimary,
+    fontWeight: '600',
+  },
+  dupActions: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  dupPatient: {
+    fontSize: 12,
+    color: colors.success,
+    fontWeight: '600',
   },
 });

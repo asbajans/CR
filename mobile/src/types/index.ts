@@ -175,6 +175,20 @@ export type PatientSummary = {
   balance?: string | number | null;
 };
 
+export type LeadSubmissionItem = {
+  id: string;
+  leadId: string;
+  patientId?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  source: string;
+  campaign?: { id: string; name: string } | null;
+  form?: { id: string; name: string } | null;
+  description?: string | null;
+  submittedAt: string;
+};
+
 export type LeadSummary = {
   id: string;
   name: string;
@@ -187,6 +201,7 @@ export type LeadSummary = {
   callbackNote?: string | null;
   description?: string | null;
   createdAt?: string;
+  _count?: { notes?: number; submissions?: number };
 };
 
 export type VisitRecord = {
@@ -397,6 +412,9 @@ export type TreatmentPlanItem = {
   discount?: string | number;
   total?: string | number;
   stepOrder: number;
+  isCompleted?: boolean;
+  completedAt?: string | null;
+  completedBy?: { id: string; name: string; role?: UserRole } | null;
 };
 
 export type TreatmentPlanDetail = {
@@ -444,6 +462,14 @@ export type PatientDetail = {
   appointments?: MobileTodayAppointment[];
   visits?: VisitRecord[];
   treatmentPlans?: TreatmentPlanDetail[];
+  leads?: Array<{
+    id: string;
+    source: string;
+    status: string;
+    createdAt: string;
+    campaign?: { id: string; name: string } | null;
+  }>;
+  submissions?: LeadSubmissionItem[];
 };
 
 export type LeadNoteItem = {
@@ -455,6 +481,7 @@ export type LeadNoteItem = {
 
 export type LeadDetail = LeadSummary & {
   notes?: LeadNoteItem[];
+  submissions?: LeadSubmissionItem[];
   patient?: { id: string; hastaNo: string; name: string; surname: string } | null;
   appointments?: Array<{ id: string; randevuNo: string; type: string; status: string; appointmentDate: string }>;
   visits?: Array<{ id: string; protokolNo: string; status: string; visitDate: string }>;

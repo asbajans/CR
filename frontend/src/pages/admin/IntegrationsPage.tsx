@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, Field, Input, LoadingText, Modal, PageHeade
 import { LEAD_STATUS_LABEL, apiError, dateTime, money } from '../../lib/format';
 import { MetaHubPanel } from '../../components/admin/MetaHubPanel';
 import { AiAdsManagerPanel } from '../../components/admin/AiAdsManagerPanel';
+import { WhatsAppTemplatesPanel } from '../../components/admin/WhatsAppTemplatesPanel';
 import { DemoLockBanner } from '../../components/DemoLockBanner';
 import { useAppStore } from '../../store/appStore';
 
@@ -16,7 +17,8 @@ type Tab =
   | 'events'
   | 'meta'
   | 'metaHub'
-  | 'aiAds';
+  | 'aiAds'
+  | 'waTemplates';
 
 type ConfigField = {
   key: string;
@@ -315,6 +317,7 @@ export const IntegrationsPage: React.FC = () => {
     { key: 'forms', label: 'Site Formları' },
     { key: 'campaigns', label: 'Kampanyalar' },
     { key: 'events', label: 'Olaylar' },
+    { key: 'waTemplates', label: 'WhatsApp Şablon & Hatırlatma' },
     ...(!hideLocalMetaTab ? [{ key: 'meta' as Tab, label: 'Meta Reklamlar (Yerel)' }] : []),
   ];
 
@@ -606,12 +609,12 @@ export const IntegrationsPage: React.FC = () => {
 
       <DemoLockBanner section="Entegrasyonlar" />
       <div className="border-b border-slate-200 bg-white rounded-t-xl">
-        <nav className="flex flex-wrap gap-6 px-6">
+        <nav className="flex flex-wrap gap-2 sm:gap-6 px-3 sm:px-6">
           {tabs.map((tab) => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`py-4 px-1 border-b-2 font-medium text-sm transition ${
+              className={`py-3 sm:py-4 px-2 sm:px-1 border-b-2 font-medium text-xs sm:text-sm whitespace-nowrap transition ${
                 activeTab === tab.key
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
@@ -1124,6 +1127,8 @@ export const IntegrationsPage: React.FC = () => {
       {activeTab === 'metaHub' && <MetaHubPanel />}
 
       {activeTab === 'aiAds' && <AiAdsManagerPanel />}
+
+      {activeTab === 'waTemplates' && <WhatsAppTemplatesPanel />}
 
       <Modal
         open={integrationModal.open}

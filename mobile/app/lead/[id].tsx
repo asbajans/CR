@@ -244,6 +244,26 @@ export default function LeadDetailScreen() {
           </ScrollView>
         </Card>
 
+        {(lead.submissions || []).length > 0 ? (
+          <Card style={{ gap: spacing.sm }}>
+            <Text style={typography.label}>
+              {t('leads.submissionsTitle')} ({lead.submissions!.length})
+            </Text>
+            {lead.submissions!.map((sub) => (
+              <View key={sub.id} style={styles.noteItem}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <Badge label={sub.source} tone="accent" />
+                  <Text style={styles.noteMeta}>{formatDateShort(sub.submittedAt, i18n.language)}</Text>
+                </View>
+                {sub.campaign?.name ? (
+                  <Text style={[typography.caption, { marginTop: 4 }]}>{sub.campaign.name}</Text>
+                ) : null}
+                {sub.description ? <Text style={[styles.noteBody, { marginTop: 4 }]}>{sub.description}</Text> : null}
+              </View>
+            ))}
+          </Card>
+        ) : null}
+
         <Card style={{ gap: spacing.sm }}>
           <Text style={typography.label}>{t('leads.notes')}</Text>
           <View style={styles.noteInputRow}>

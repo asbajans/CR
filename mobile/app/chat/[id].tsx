@@ -169,7 +169,7 @@ export default function ChatScreen() {
     <Screen style={styles.screen} edges={['top', 'bottom', 'left', 'right']}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -518,16 +518,17 @@ const styles = StyleSheet.create({
   },
   composerInput: {
     flex: 1,
-    minHeight: 42,
-    maxHeight: 110,
+    minHeight: 48,
+    maxHeight: 130,
     backgroundColor: colors.card,
-    borderRadius: 21,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
     color: colors.textPrimary,
     fontSize: 15,
+    lineHeight: 20,
   },
   sendBtn: {
     width: 42,

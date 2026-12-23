@@ -42,6 +42,7 @@ import { auditMiddleware } from './middleware/audit';
 import { startMetaLeadSyncJob } from './lib/metaSyncJob';
 import { startBlogAutomationJob } from './lib/blogAutomation';
 import { startAppointmentReminderJob } from './services/pushNotifications';
+import { startWhatsAppReminderJob } from './services/whatsappMessaging';
 import { startOklivaSyncJob } from './services/oklivaLicense';
 
 dotenv.config();
@@ -142,6 +143,7 @@ async function start() {
     startMetaLeadSyncJob();
     startBlogAutomationJob();
     startAppointmentReminderJob();
+    startWhatsAppReminderJob();
     startOklivaSyncJob();
   });
 }

@@ -203,8 +203,16 @@
     "convertPatient": "Hastaya Dönüştür",
     "bookMeeting": "Görüşme Randevusu",
     "created": "Aday eklendi",
+    "attached": "Başvuru mevcut adayın altına eklendi",
     "updated": "Durum güncellendi",
     "converted": "Hasta kaydı oluşturuldu",
+    "submissionsTitle": "Başvurular / Talepler",
+    "submissionsCount": "{{count}} başvuru",
+    "duplicateWarning": "Bu telefon numarası sistemde kayıtlı! Başvuruyu mevcut kayda ekleyebilirsiniz.",
+    "attachExisting": "Mevcut Kayda Başvuru Ekle",
+    "openExisting": "Mevcut Kaydı Aç",
+    "createSeparate": "Ayrı Yeni Kayıt Aç",
+    "existingPatient": "Kayıtlı Hasta",
     "statuses": {
       "ALL": "Tümü",
       "NEW": "Yeni",
@@ -238,7 +246,12 @@
     "updated": "Hasta güncellendi",
     "address": "Adres",
     "gender": "Cinsiyet",
-    "birthDate": "Doğum Tarihi (YYYY-AA-GG)"
+    "birthDate": "Doğum Tarihi (YYYY-AA-GG)",
+    "duplicatePhoneWarning": "Bu telefon numarası ile kayıtlı hasta bulundu!",
+    "duplicateTcWarning": "Bu TC kimlik numarası ile kayıtlı hasta zaten mevcut!",
+    "saveAnyway": "Yine de Yeni Hasta Aç",
+    "openExisting": "Mevcut Hastayı Aç",
+    "submissionsTitle": "Başvuru Geçmişi / Talepler"
   },
   "clinical": {
     "title": "Klinik Kart",
@@ -298,6 +311,10 @@
     "approved": "Tedavi planı onaylandı",
     "deleted": "Taslak plan silindi",
     "itemsRequired": "En az bir tedavi kalemi ekleyin.",
+    "progressSummary": "{{done}} yapılan · {{remaining}} kalan ({{pct}}%)",
+    "sendWhatsApp": "WhatsApp Gönder",
+    "waSent": "WhatsApp üzerinden gönderildi",
+    "waQueued": "WhatsApp oturumu bağlı değil, mesaj kuyruğa alındı",
     "statuses": {
       "DRAFT": "Taslak",
       "APPROVED": "Onaylandı",

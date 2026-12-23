@@ -14,12 +14,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarPlus,
+  CheckSquare,
   Edit3,
   FileText,
   MessageCircle,
   Phone,
   Plus,
   Share2,
+  Square,
 } from 'lucide-react-native';
 import { apiErrorMessage, clinicApi } from '@/api/client';
 import { useAuthStore } from '@/store/authStore';
@@ -256,6 +258,41 @@ export default function PatientDetailScreen() {
       hapticSuccess();
       showToast(t('plans.approved'), 'success');
       invalidate();
+    },
+    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
+  });
+
+  const toggleItemMutation = useMutation({
+    mutationFn: async ({ planId, itemId, isCompleted }: { planId: string; itemId: string; isCompleted: boolean }) => {
+      await clinicApi.patch(`/treatment/${planId}/items/${itemId}/toggle`, { isCompleted });
+    },
+    onSuccess: () => {
+      hapticSuccess();
+      invalidate();
+    },
+    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
+  });
+
+  const sendPlanWaMutation = useMutation({
+    mutationFn: async (planId: string) => {
+      return (await clinicApi.post(`/treatment/${planId}/send-whatsapp`, {})).data.data as { status: 'SENT' | 'QUEUED' };
+    },
+    onSuccess: (res) => {
+      hapticSuccess();
+      showToast(res?.status === 'QUEUED' ? t('plans.waQueued') : t('plans.waSent'), 'success');
+    },
+    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
+  });
+
+  const sendApptWaMutation = useMutation({
+    mutationFn: async (apptId: string) => {
+      return (await clinicApi.post(`/appointments/${apptId}/send-whatsapp`, { mode: 'reminder' })).data.data as {
+        status: 'SENT' | 'QUEUED';
+      };
+    },
+    onSuccess: (res) => {
+      hapticSuccess();
+      showToast(res?.status === 'QUEUED' ? t('plans.waQueued') : t('plans.waSent'), 'success');
     },
     onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
   });
@@ -576,40 +613,94 @@ export default function PatientDetailScreen() {
                 setPlanSheetOpen(true);
               }}
             />
+            {(() => {
+              const allItems = (patient.treatmentPlans || []).flatMap((p) => p.items || []);
+              if (allItems.length === 0) return null;
+              const done = allItems.filter((i) => i.isCompleted).length;
+              const remaining = allItems.length - done;
+              const pct = Math.round((done / allItems.length) * 100);
+              return (
+                <Card style={{ gap: spacing.xs }}>
+                  <Text style={typography.caption}>
+                    {t('plans.progressSummary', { done, remaining, pct })}
+                  </Text>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                  </View>
+                </Card>
+              );
+            })()}
             {(patient.treatmentPlans || []).length === 0 ? (
               <EmptyState icon={<FileText size={24} color={colors.accent} />} title={t('plans.empty')} />
             ) : (
               (patient.treatmentPlans || []).map((plan) => {
                 const net = Math.max(0, Number(plan.totalPrice || 0) - Number(plan.discount || 0));
+                const planItems = plan.items || [];
+                const planDone = planItems.filter((i) => i.isCompleted).length;
                 return (
                   <Card key={plan.id} style={{ gap: spacing.sm }}>
                     <View style={styles.rowBetween}>
-                      <Badge
-                        label={t(`plans.statuses.${plan.status}`)}
-                        tone={
-                          plan.status === 'APPROVED' || plan.status === 'COMPLETED'
-                            ? 'success'
-                            : plan.status === 'IN_PROGRESS'
-                              ? 'accent'
-                              : 'warning'
-                        }
-                      />
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Badge
+                          label={t(`plans.statuses.${plan.status}`)}
+                          tone={
+                            plan.status === 'APPROVED' || plan.status === 'COMPLETED'
+                              ? 'success'
+                              : plan.status === 'IN_PROGRESS'
+                                ? 'accent'
+                                : 'warning'
+                          }
+                        />
+                        {planItems.length > 0 ? (
+                          <Badge
+                            label={`${planDone}/${planItems.length}`}
+                            tone={planDone === planItems.length ? 'success' : 'neutral'}
+                          />
+                        ) : null}
+                      </View>
                       <Text style={typography.title}>{formatMoney(net, plan.currency || 'TRY')}</Text>
                     </View>
 
-                    {(plan.items || []).map((it, idx) => (
-                      <View key={it.id || idx} style={styles.planItemRow}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                          {it.toothNo ? <Text style={styles.toothChip}>{it.toothNo}</Text> : null}
-                          <Text style={typography.bodyMedium} numberOfLines={1}>
-                            {it.treatment}
+                    {planItems.map((it, idx) => {
+                      const canToggle = Boolean(it.id);
+                      const checked = Boolean(it.isCompleted);
+                      return (
+                        <TouchableOpacity
+                          key={it.id || idx}
+                          disabled={!canToggle || toggleItemMutation.isPending}
+                          onPress={() => {
+                            if (!it.id) return;
+                            toggleItemMutation.mutate({
+                              planId: plan.id,
+                              itemId: it.id,
+                              isCompleted: !checked,
+                            });
+                          }}
+                          style={styles.planItemRow}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                            {checked ? (
+                              <CheckSquare size={16} color={colors.success} />
+                            ) : (
+                              <Square size={16} color={colors.textMuted} />
+                            )}
+                            {it.toothNo ? <Text style={styles.toothChip}>{it.toothNo}</Text> : null}
+                            <Text
+                              style={[
+                                typography.bodyMedium,
+                                checked && { textDecorationLine: 'line-through', color: colors.textMuted },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {it.treatment}
+                            </Text>
+                          </View>
+                          <Text style={typography.caption}>
+                            {formatMoney(Number(it.price) * it.quantity, plan.currency || 'TRY')}
                           </Text>
-                        </View>
-                        <Text style={typography.caption}>
-                          {formatMoney(Number(it.price) * it.quantity, plan.currency || 'TRY')}
-                        </Text>
-                      </View>
-                    ))}
+                        </TouchableOpacity>
+                      );
+                    })}
 
                     <View style={styles.planActions}>
                       {plan.status === 'DRAFT' ? (
@@ -649,6 +740,13 @@ export default function PatientDetailScreen() {
                       ) : null}
 
                       <TouchableOpacity
+                        disabled={sendPlanWaMutation.isPending}
+                        onPress={() => sendPlanWaMutation.mutate(plan.id)}
+                        style={styles.waBtn}
+                      >
+                        <MessageCircle size={16} color={colors.channels.WHATSAPP} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
                         onPress={() =>
                           void shareTreatmentPlanPdf(
                             { ...plan, patient: { id: patient.id, hastaNo: patient.hastaNo, name: patient.name, surname: patient.surname, phone: patient.phone } },
@@ -679,7 +777,7 @@ export default function PatientDetailScreen() {
             ) : null}
             {(patient.appointments || []).map((a) => (
               <Card key={a.id} style={styles.rowBetween}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={typography.bodyMedium}>
                     {formatDateShort(a.appointmentDate, i18n.language)} · {formatTimeTR(a.appointmentDate)}
                   </Text>
@@ -687,9 +785,53 @@ export default function PatientDetailScreen() {
                     {a.randevuNo} {a.user?.name ? `· ${a.user.name}` : ''}
                   </Text>
                 </View>
-                <Badge label={t(`statuses.${a.status}`)} tone="accent" />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Badge label={t(`statuses.${a.status}`)} tone="accent" />
+                  <TouchableOpacity
+                    disabled={sendApptWaMutation.isPending}
+                    onPress={() => sendApptWaMutation.mutate(a.id)}
+                    style={styles.waBtn}
+                  >
+                    <MessageCircle size={15} color={colors.channels.WHATSAPP} />
+                  </TouchableOpacity>
+                </View>
               </Card>
             ))}
+
+            {(patient.submissions || []).length > 0 ? (
+              <Card style={{ gap: spacing.sm }}>
+                <Text style={typography.label}>
+                  {t('patients.submissionsTitle')} ({patient.submissions!.length})
+                </Text>
+                {patient.submissions!.map((sub) => (
+                  <View key={sub.id} style={styles.subItem}>
+                    <View style={styles.rowBetween}>
+                      <Badge label={sub.source} tone="accent" />
+                      <Text style={typography.caption}>{formatDateShort(sub.submittedAt, i18n.language)}</Text>
+                    </View>
+                    {sub.campaign?.name ? (
+                      <Text style={typography.caption}>{sub.campaign.name}</Text>
+                    ) : null}
+                    {sub.description ? <Text style={styles.noteText}>{sub.description}</Text> : null}
+                  </View>
+                ))}
+              </Card>
+            ) : (patient.leads || []).length > 0 ? (
+              <Card style={{ gap: spacing.sm }}>
+                <Text style={typography.label}>
+                  {t('patients.submissionsTitle')} ({patient.leads!.length})
+                </Text>
+                {patient.leads!.map((l) => (
+                  <View key={l.id} style={styles.subItem}>
+                    <View style={styles.rowBetween}>
+                      <Badge label={l.source} tone="neutral" />
+                      <Text style={typography.caption}>{formatDateShort(l.createdAt, i18n.language)}</Text>
+                    </View>
+                    {l.campaign?.name ? <Text style={typography.caption}>{l.campaign.name}</Text> : null}
+                  </View>
+                ))}
+              </Card>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -887,5 +1029,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  waBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.cardElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.cardElevated,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: colors.success,
+    borderRadius: 4,
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   RefreshControl,
   ScrollView,
@@ -38,7 +38,33 @@ export default function PatientsScreen() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ name: '', surname: '', tc: '', phone: '', email: '', birthDate: '', address: '' });
   const [formError, setFormError] = useState<string | null>(null);
+  const [dupCheck, setDupCheck] = useState<{ patients: any[]; tcConflict: any } | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'danger' } | null>(null);
+
+  useEffect(() => {
+    if (!createOpen) {
+      setDupCheck(null);
+      return;
+    }
+    const phoneDigits = form.phone.replace(/\D/g, '');
+    const tcClean = form.tc.trim();
+    if (phoneDigits.length < 7 && tcClean.length < 5) {
+      setDupCheck(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      clinicApi
+        .get('/patients/check-duplicate', { params: { phone: form.phone.trim(), tc: tcClean } })
+        .then((res) => {
+          const d = res.data?.data;
+          setDupCheck(
+            d?.hasDuplicates ? { patients: d.patients || [], tcConflict: d.tcConflict || null } : null
+          );
+        })
+        .catch(() => setDupCheck(null));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [createOpen, form.phone, form.tc]);
 
   const showToast = (msg: string, tone: 'success' | 'danger' = 'success') => {
     setToast({ msg, tone });
@@ -56,7 +82,7 @@ export default function PatientsScreen() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (allowDuplicatePhone?: boolean) => {
       const res = await clinicApi.post('/patients', {
         name: form.name.trim(),
         surname: form.surname.trim(),
@@ -65,12 +91,14 @@ export default function PatientsScreen() {
         email: form.email.trim() || undefined,
         birthDate: form.birthDate.trim() || undefined,
         address: form.address.trim() || undefined,
+        allowDuplicatePhone: Boolean(allowDuplicatePhone),
       });
       return res.data?.data as PatientSummary;
     },
     onSuccess: (patient) => {
       hapticSuccess();
       setCreateOpen(false);
+      setDupCheck(null);
       setForm({ name: '', surname: '', tc: '', phone: '', email: '', birthDate: '', address: '' });
       setFormError(null);
       showToast(t('patients.created'), 'success');
@@ -79,7 +107,17 @@ export default function PatientsScreen() {
         router.push(`/patient/${patient.id}` as any);
       }
     },
-    onError: (err) => setFormError(apiErrorMessage(err, t('common.error'))),
+    onError: (err: any) => {
+      const resp = err?.response?.data;
+      if (resp?.code === 'DUPLICATE_TC' || resp?.code === 'DUPLICATE_PHONE') {
+        setDupCheck({
+          patients: resp?.data?.patients || [],
+          tcConflict: resp?.code === 'DUPLICATE_TC' ? resp?.data?.patients?.[0] || null : null,
+        });
+        return;
+      }
+      setFormError(apiErrorMessage(err, t('common.error')));
+    },
   });
 
   return (
@@ -207,12 +245,44 @@ export default function PatientsScreen() {
             onChangeText={(v) => setForm({ ...form, address: v })}
             multiline
           />
-          <Button
-            title={t('common.save')}
-            loading={createMutation.isPending}
-            onPress={() => createMutation.mutate()}
-            style={{ marginTop: spacing.xs }}
-          />
+          {dupCheck && dupCheck.patients.length > 0 ? (
+            <View style={styles.dupBox}>
+              <Text style={styles.dupTitle}>
+                {dupCheck.tcConflict ? t('patients.duplicateTcWarning') : t('patients.duplicatePhoneWarning')}
+              </Text>
+              {dupCheck.patients.map((p: any) => (
+                <View key={p.id} style={styles.dupRow}>
+                  <Text style={styles.dupText}>
+                    {p.name} {p.surname} · {p.hastaNo} · {p.phone}
+                  </Text>
+                  <Button
+                    title={t('patients.openExisting')}
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      setCreateOpen(false);
+                      router.push(`/patient/${p.id}` as any);
+                    }}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {dupCheck?.tcConflict ? null : dupCheck?.patients?.length ? (
+            <Button
+              title={t('patients.saveAnyway')}
+              loading={createMutation.isPending}
+              onPress={() => createMutation.mutate(true)}
+              style={{ marginTop: spacing.xs }}
+            />
+          ) : (
+            <Button
+              title={t('common.save')}
+              loading={createMutation.isPending}
+              onPress={() => createMutation.mutate(false)}
+              style={{ marginTop: spacing.xs }}
+            />
+          )}
         </ScrollView>
       </BottomSheetModal>
     </Screen>
@@ -250,5 +320,29 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  dupBox: {
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: colors.warningSoft,
+    gap: spacing.xs,
+  },
+  dupTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.warning,
+  },
+  dupRow: {
+    gap: 6,
+    padding: spacing.sm,
+    borderRadius: radius.sm,
+    backgroundColor: colors.card,
+  },
+  dupText: {
+    fontSize: 12,
+    color: colors.textPrimary,
+    fontWeight: '600',
   },
 });

@@ -203,8 +203,16 @@
     "convertPatient": "Convert to Patient",
     "bookMeeting": "Book Consultation",
     "created": "Lead created",
+    "attached": "Submission attached to existing lead",
     "updated": "Status updated",
     "converted": "Patient created",
+    "submissionsTitle": "Submissions / Requests",
+    "submissionsCount": "{{count}} submissions",
+    "duplicateWarning": "This phone number already exists! You can attach this submission to the existing record.",
+    "attachExisting": "Attach to Existing Lead",
+    "openExisting": "Open Existing",
+    "createSeparate": "Create Separate Lead",
+    "existingPatient": "Registered Patient",
     "statuses": {
       "ALL": "All",
       "NEW": "New",
@@ -238,7 +246,12 @@
     "updated": "Patient updated",
     "address": "Address",
     "gender": "Gender",
-    "birthDate": "Birth Date (YYYY-MM-DD)"
+    "birthDate": "Birth Date (YYYY-MM-DD)",
+    "duplicatePhoneWarning": "A patient with this phone number already exists!",
+    "duplicateTcWarning": "A patient with this ID number already exists!",
+    "saveAnyway": "Create Anyway",
+    "openExisting": "Open Existing Patient",
+    "submissionsTitle": "Submission History / Requests"
   },
   "clinical": {
     "title": "Clinical Chart",
@@ -298,6 +311,10 @@
     "approved": "Treatment plan approved",
     "deleted": "Draft plan deleted",
     "itemsRequired": "Add at least one treatment item.",
+    "progressSummary": "{{done}} done · {{remaining}} remaining ({{pct}}%)",
+    "sendWhatsApp": "Send WhatsApp",
+    "waSent": "Sent via WhatsApp",
+    "waQueued": "WhatsApp offline, message queued",
     "statuses": {
       "DRAFT": "Draft",
       "APPROVED": "Approved",
