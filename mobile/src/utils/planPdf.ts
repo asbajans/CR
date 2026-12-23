@@ -39,7 +39,7 @@ export async function shareTreatmentPlanPdf(plan: TreatmentPlanDetail, clinicNam
     </head>
     <body>
       <h1>${clinicName || 'Okliva Diş Kliniği'}</h1>
-      <div class="muted">Tedavi Planı Teklifi · Hasta: <strong>${patientName}</strong>${plan.doctor?.name ? ` · Doktor: ${plan.doctor.name}` : ''}</div>
+      <div class="muted">Hizmet / Teklif Özeti · Müşteri: <strong>${patientName}</strong>${plan.doctor?.name ? ` · Sorumlu: ${plan.doctor.name}` : ''}</div>
       <table>
         <thead>
           <tr>

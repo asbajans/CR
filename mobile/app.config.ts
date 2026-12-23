@@ -47,7 +47,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-localization',
     'expo-asset',
     'expo-font',
-    'expo-audio',
+    [
+      'expo-audio',
+      {
+        enableBackgroundPlayback: false,
+        enableBackgroundRecording: false,
+      },
+    ],
     [
       'expo-camera',
       {

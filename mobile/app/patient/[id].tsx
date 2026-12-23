@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Linking,
   ScrollView,
@@ -11,7 +11,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
-  AlertTriangle,
   ArrowLeft,
   CalendarPlus,
   CheckSquare,
@@ -39,7 +38,6 @@ import {
   Screen,
 } from '@/components/ui';
 import { InlineToast } from '@/components/Pickers';
-import { DentalChartFDI } from '@/components/DentalChartFDI';
 import { TreatmentPlanSheet } from '@/components/TreatmentPlanSheet';
 import { AppointmentFormSheet } from '@/components/AppointmentSheets';
 import { CollectSheet } from '@/components/PaymentSheets';
@@ -49,21 +47,8 @@ import { colors, radius, spacing, typography } from '@/theme/tokens';
 import {
   CatalogService,
   PatientDetail,
-  ToothCondition,
   TreatmentPlanDetail,
 } from '@/types';
-
-const CONDITIONS: ToothCondition[] = [
-  'healthy',
-  'caries',
-  'filled',
-  'root_canal',
-  'crown',
-  'implant',
-  'missing',
-  'extraction',
-  'fracture',
-];
 
 function computeAge(birthDate?: string | null): number | null {
   if (!birthDate) return null;
@@ -82,13 +67,11 @@ export default function PatientDetailScreen() {
   const startCall = useVoipStore((s) => s.startCall);
 
   const role = user?.role || 'CALL_CENTER';
-  const canSeeClinical = ['ADMIN', 'DENTIST'].includes(role);
   const canManagePlans = ['ADMIN', 'SALES', 'DENTIST', 'BANKO'].includes(role);
   const canCollect = ['ADMIN', 'BANKO'].includes(role);
 
-  const defaultTab = canSeeClinical ? 'clinical' : canManagePlans ? 'plans' : 'visits';
-  const [activeTab, setActiveTab] = useState<'clinical' | 'plans' | 'visits'>(defaultTab);
-  const [selectedTooth, setSelectedTooth] = useState('46');
+  const defaultTab = canManagePlans ? 'plans' : 'visits';
+  const [activeTab, setActiveTab] = useState<'plans' | 'visits'>(defaultTab);
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'danger' } | null>(null);
 
   // Modals
@@ -100,45 +83,19 @@ export default function PatientDetailScreen() {
   const [editPatientOpen, setEditPatientOpen] = useState(false);
   const [patientForm, setPatientForm] = useState({ name: '', surname: '', phone: '', email: '', address: '' });
 
-  // Clinical forms
-  const [medicalForm, setMedicalForm] = useState({ allergies: '', chronicDiseases: '', medications: '', notes: '' });
-  const [diagTitle, setDiagTitle] = useState('');
-  const [clinNote, setClinNote] = useState('');
-  const [rxDrug, setRxDrug] = useState('');
-  const [rxDose, setRxDose] = useState('');
-
   const showToast = (msg: string, tone: 'success' | 'danger' = 'success') => {
     setToast({ msg, tone });
     setTimeout(() => setToast((prev) => (prev?.msg === msg ? null : prev)), 3200);
   };
 
   const { data: patient, isLoading } = useQuery({
-    queryKey: ['patient-detail', id, canSeeClinical],
+    queryKey: ['patient-detail', id],
     enabled: Boolean(id),
-    queryFn: async () => {
-      const endpoint = canSeeClinical ? `/clinical/patients/${id}` : `/patients/${id}`;
-      return (await clinicApi.get(endpoint)).data.data as PatientDetail;
-    },
+    queryFn: async () => (await clinicApi.get(`/patients/${id}`)).data.data as PatientDetail,
   });
-
-  const { data: services = [] } = useQuery({
-    queryKey: ['catalog-services'],
-    enabled: canSeeClinical,
-    queryFn: async () => (await clinicApi.get('/catalog/services')).data.data as CatalogService[],
-  });
-
-  useEffect(() => {
-    if (!patient?.medicalRecord) return;
-    setMedicalForm({
-      allergies: patient.medicalRecord.allergies || '',
-      chronicDiseases: patient.medicalRecord.chronicDiseases || '',
-      medications: patient.medicalRecord.medications || '',
-      notes: patient.medicalRecord.notes || '',
-    });
-  }, [patient?.medicalRecord]);
 
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ['patient-detail', id, canSeeClinical] });
+    void queryClient.invalidateQueries({ queryKey: ['patient-detail', id] });
     void queryClient.invalidateQueries({ queryKey: ['patients'] });
   };
 
@@ -154,97 +111,6 @@ export default function PatientDetailScreen() {
     }
     return unpaid;
   }, [patient]);
-
-  const toothFindingMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const f of patient?.toothFindings || []) {
-      map.set(String(f.toothNo), f.condition);
-    }
-    return map;
-  }, [patient?.toothFindings]);
-
-  const updateToothCondition = useMutation({
-    mutationFn: async (condition: ToothCondition) => {
-      const existing = (patient?.toothFindings || []).filter((f) => String(f.toothNo) !== selectedTooth);
-      const nextFindings =
-        condition === 'healthy'
-          ? existing
-          : [...existing, { toothNo: selectedTooth, condition }];
-      await clinicApi.put(`/clinical/patients/${id}/tooth-findings`, {
-        findings: nextFindings.map((f) => ({
-          toothNo: String(f.toothNo),
-          condition: f.condition,
-          surfaces: f.surfaces || null,
-          notes: f.notes || null,
-        })),
-      });
-    },
-    onSuccess: () => {
-      hapticSuccess();
-      invalidate();
-    },
-    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
-  });
-
-  const saveMedicalMutation = useMutation({
-    mutationFn: async () => {
-      await clinicApi.put(`/clinical/patients/${id}/medical-record`, medicalForm);
-    },
-    onSuccess: () => {
-      hapticSuccess();
-      showToast(t('clinical.saved'), 'success');
-      invalidate();
-    },
-    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
-  });
-
-  const addDiagMutation = useMutation({
-    mutationFn: async () => {
-      if (!diagTitle.trim()) return;
-      await clinicApi.post(`/clinical/patients/${id}/diagnoses`, {
-        toothNo: selectedTooth,
-        title: diagTitle.trim(),
-      });
-    },
-    onSuccess: () => {
-      setDiagTitle('');
-      hapticSuccess();
-      invalidate();
-    },
-    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
-  });
-
-  const addNoteMutation = useMutation({
-    mutationFn: async () => {
-      if (!clinNote.trim()) return;
-      await clinicApi.post(`/clinical/patients/${id}/notes`, {
-        type: 'NOTE',
-        content: clinNote.trim(),
-      });
-    },
-    onSuccess: () => {
-      setClinNote('');
-      hapticSuccess();
-      invalidate();
-    },
-    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
-  });
-
-  const addRxMutation = useMutation({
-    mutationFn: async () => {
-      if (!rxDrug.trim()) return;
-      await clinicApi.post(`/clinical/patients/${id}/prescriptions`, {
-        items: [{ name: rxDrug.trim(), dosage: rxDose.trim() || undefined }],
-      });
-    },
-    onSuccess: () => {
-      setRxDrug('');
-      setRxDose('');
-      hapticSuccess();
-      invalidate();
-    },
-    onError: (err) => showToast(apiErrorMessage(err, t('common.error')), 'danger'),
-  });
 
   const planStatusMutation = useMutation({
     mutationFn: async ({ planId, status }: { planId: string; status: string }) => {
@@ -323,8 +189,6 @@ export default function PatientDetailScreen() {
   const fullName = `${patient.name} ${patient.surname}`.trim();
   const age = computeAge(patient.birthDate);
   const waDigits = patient.phone.replace(/\D/g, '');
-  const selectedCondition = toothFindingMap.get(selectedTooth) || 'healthy';
-  const allergies = patient.medicalRecord?.allergies?.trim();
 
   return (
     <Screen style={styles.screen}>
@@ -406,25 +270,8 @@ export default function PatientDetailScreen() {
           </View>
         ) : null}
 
-        {/* Allergy Alert */}
-        {canSeeClinical && allergies ? (
-          <View style={styles.allergyBox}>
-            <AlertTriangle size={16} color={colors.danger} />
-            <Text style={styles.allergyText}>
-              {t('patients.allergyAlert')}: {allergies}
-            </Text>
-          </View>
-        ) : null}
-
         {/* Inner tabs */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
-          {canSeeClinical ? (
-            <Pill
-              label={t('patients.tabClinical')}
-              active={activeTab === 'clinical'}
-              onPress={() => setActiveTab('clinical')}
-            />
-          ) : null}
           {canManagePlans ? (
             <Pill
               label={t('patients.tabPlans')}
@@ -439,169 +286,7 @@ export default function PatientDetailScreen() {
           />
         </ScrollView>
 
-        {/* TAB 1: Clinical & Dental Chart (ADMIN / DENTIST only) */}
-        {activeTab === 'clinical' && canSeeClinical ? (
-          <View style={{ gap: spacing.lg }}>
-            <DentalChartFDI
-              findings={patient.toothFindings || []}
-              selectedTooth={selectedTooth}
-              onSelectTooth={setSelectedTooth}
-            />
-
-            <Card style={{ gap: spacing.sm }}>
-              <View style={styles.rowBetween}>
-                <Text style={typography.title}>
-                  {t('clinical.tooth')} {selectedTooth}{' '}
-                  <Text style={[typography.body, { color: colors.textSecondary }]}>
-                    {t(`clinical.conditions.${selectedCondition}`)}
-                  </Text>
-                </Text>
-              </View>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
-                {CONDITIONS.map((cond) => (
-                  <Pill
-                    key={cond}
-                    label={t(`clinical.conditions.${cond}`)}
-                    active={selectedCondition === cond}
-                    onPress={() => updateToothCondition.mutate(cond)}
-                  />
-                ))}
-              </ScrollView>
-
-              {/* Quick catalog cards (Lovable style) */}
-              {services.length > 0 ? (
-                <>
-                  <Text style={[typography.label, { marginTop: spacing.xs }]}>
-                    {t('clinical.quickAddPlan')}
-                  </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
-                    {services.slice(0, 8).map((svc) => (
-                      <TouchableOpacity
-                        key={svc.id}
-                        style={styles.quickSvcCard}
-                        onPress={() => {
-                          setEditingPlan(null);
-                          setPlanInitialService(svc);
-                          setPlanSheetOpen(true);
-                        }}
-                      >
-                        <Text style={styles.quickSvcName} numberOfLines={1}>{svc.name}</Text>
-                        <Text style={styles.quickSvcPrice}>{formatMoney(svc.price)}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </>
-              ) : null}
-            </Card>
-
-            {/* Medical Record */}
-            <Card style={{ gap: spacing.sm }}>
-              <Text style={typography.label}>{t('clinical.medicalRecord')}</Text>
-              <Input
-                label={t('clinical.allergies')}
-                value={medicalForm.allergies}
-                onChangeText={(v) => setMedicalForm({ ...medicalForm, allergies: v })}
-              />
-              <Input
-                label={t('clinical.chronicDiseases')}
-                value={medicalForm.chronicDiseases}
-                onChangeText={(v) => setMedicalForm({ ...medicalForm, chronicDiseases: v })}
-              />
-              <Input
-                label={t('clinical.medications')}
-                value={medicalForm.medications}
-                onChangeText={(v) => setMedicalForm({ ...medicalForm, medications: v })}
-              />
-              <Input
-                label={t('clinical.medicalNotes')}
-                value={medicalForm.notes}
-                onChangeText={(v) => setMedicalForm({ ...medicalForm, notes: v })}
-                multiline
-              />
-              <Button
-                title={t('common.save')}
-                compact
-                loading={saveMedicalMutation.isPending}
-                onPress={() => saveMedicalMutation.mutate()}
-              />
-            </Card>
-
-            {/* Diagnoses */}
-            <Card style={{ gap: spacing.sm }}>
-              <Text style={typography.label}>{t('clinical.diagnoses')}</Text>
-              <View style={styles.inlineRow}>
-                <Input
-                  placeholder={t('clinical.diagnosisTitle')}
-                  value={diagTitle}
-                  onChangeText={setDiagTitle}
-                  containerStyle={{ flex: 1 }}
-                />
-                <Button title="+" compact onPress={() => addDiagMutation.mutate()} />
-              </View>
-              {(patient.diagnoses || []).map((d) => (
-                <View key={d.id} style={styles.subItem}>
-                  <Text style={typography.bodyMedium}>
-                    {d.toothNo ? `[${d.toothNo}] ` : ''}
-                    {d.title}
-                  </Text>
-                  <Text style={typography.caption}>{formatDateShort(d.diagnosedAt, i18n.language)}</Text>
-                </View>
-              ))}
-            </Card>
-
-            {/* Prescriptions */}
-            <Card style={{ gap: spacing.sm }}>
-              <Text style={typography.label}>{t('clinical.prescriptions')}</Text>
-              <Input
-                placeholder={t('clinical.drugName')}
-                value={rxDrug}
-                onChangeText={setRxDrug}
-              />
-              <View style={styles.inlineRow}>
-                <Input
-                  placeholder={t('clinical.dosage')}
-                  value={rxDose}
-                  onChangeText={setRxDose}
-                  containerStyle={{ flex: 1 }}
-                />
-                <Button title="+" compact onPress={() => addRxMutation.mutate()} />
-              </View>
-              {(patient.prescriptions || []).map((rx) => (
-                <View key={rx.id} style={styles.subItem}>
-                  <Text style={typography.bodyMedium}>
-                    {(rx.items || []).map((i) => `${i.name}${i.dosage ? ` (${i.dosage})` : ''}`).join(', ')}
-                  </Text>
-                  <Text style={typography.caption}>{formatDateShort(rx.issuedAt, i18n.language)}</Text>
-                </View>
-              ))}
-            </Card>
-
-            {/* Clinical Notes */}
-            <Card style={{ gap: spacing.sm }}>
-              <Text style={typography.label}>{t('clinical.notes')}</Text>
-              <View style={styles.inlineRow}>
-                <Input
-                  placeholder={t('leads.notePlaceholder')}
-                  value={clinNote}
-                  onChangeText={setClinNote}
-                  containerStyle={{ flex: 1 }}
-                />
-                <Button title="+" compact onPress={() => addNoteMutation.mutate()} />
-              </View>
-              {(patient.clinicalNotes || []).map((n) => (
-                <View key={n.id} style={styles.subItem}>
-                  <Text style={styles.noteText}>{n.content}</Text>
-                  <Text style={typography.caption}>
-                    {n.doctor?.name || '-'} · {formatDateShort(n.createdAt, i18n.language)}
-                  </Text>
-                </View>
-              ))}
-            </Card>
-          </View>
-        ) : null}
-
-        {/* TAB 2: Treatment Plans */}
+        {/* TAB 1: Service Quotes & Plans */}
         {activeTab === 'plans' && canManagePlans ? (
           <View style={{ gap: spacing.md }}>
             <Button
@@ -845,7 +530,6 @@ export default function PatientDetailScreen() {
         }}
         patientId={patient.id}
         editingPlan={editingPlan}
-        initialToothNo={selectedTooth}
         initialService={planInitialService}
         onSaved={(msg) => showToast(msg, 'success')}
       />
@@ -939,22 +623,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.textPrimary,
     marginTop: 2,
-  },
-  allergyBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.4)',
-    borderRadius: radius.md,
-    padding: spacing.md,
-  },
-  allergyText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.danger,
   },
   pills: { gap: spacing.sm },
   rowBetween: {

@@ -137,7 +137,6 @@ export function TreatmentPlanSheet({
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['patient-detail', patientId] });
-    void queryClient.invalidateQueries({ queryKey: ['clinical-patient', patientId] });
     void queryClient.invalidateQueries({ queryKey: ['treatment-plans'] });
   };
 
