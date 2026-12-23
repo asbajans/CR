@@ -20,28 +20,28 @@ type SipCallbacks = {
 };
 
 // Optional native WebRTC / audio bridge (present in EAS Development Build)
-function tryLoadNativeWebRTC(): boolean {
+function optionalRequire(moduleName: string): any | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const webrtc = require('react-native-webrtc');
-    if (webrtc?.registerGlobals) {
-      webrtc.registerGlobals();
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function tryGetInCallManager(): any | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require('react-native-incall-manager');
-    return mod?.default || mod || null;
+    const dynamicRequire =
+      (globalThis as any).__non_webpack_require__ || (globalThis as any).require;
+    return typeof dynamicRequire === 'function' ? dynamicRequire(moduleName) : null;
   } catch {
     return null;
   }
+}
+
+function tryLoadNativeWebRTC(): boolean {
+  const webrtc = optionalRequire('react-native-webrtc');
+  if (webrtc?.registerGlobals) {
+    webrtc.registerGlobals();
+    return true;
+  }
+  return false;
+}
+
+function tryGetInCallManager(): any | null {
+  const mod = optionalRequire('react-native-incall-manager');
+  return mod?.default || mod || null;
 }
 
 class OklivaSipEngine {

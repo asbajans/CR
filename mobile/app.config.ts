@@ -4,7 +4,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Okliva',
   slug: 'okliva-mobile',
+  owner: 'ahmedsaidbulut',
   version: '1.0.0',
+  runtimeVersion: {
+    policy: 'appVersion',
+  },
+  updates: {
+    url: 'https://u.expo.dev/2169b29e-ed28-4512-bbd0-dc6963cd11d8',
+  },
   orientation: 'portrait',
   scheme: 'okliva',
   userInterfaceStyle: 'dark',
@@ -40,6 +47,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-secure-store',
     'expo-localization',
+    'expo-asset',
+    'expo-font',
     [
       'expo-camera',
       {
@@ -64,5 +73,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     oklivaHubUrl: process.env.EXPO_PUBLIC_OKLIVA_HUB_URL || 'https://okliva.com.tr/api/v1',
+    eas: {
+      projectId: '2169b29e-ed28-4512-bbd0-dc6963cd11d8',
+    },
   },
 });
