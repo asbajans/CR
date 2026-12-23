@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -9,7 +9,6 @@ import '@/i18n';
 import { useAuthStore } from '@/store/authStore';
 import { useVoipStore } from '@/store/voipStore';
 import { registerDevicePushToken, resolveNotificationRoute } from '@/notifications/push';
-import { LoadingView } from '@/components/ui';
 import { SoftphoneOverlay } from '@/components/SoftphoneOverlay';
 import { DialerSheet } from '@/components/DialerSheet';
 import { colors } from '@/theme/tokens';
@@ -26,6 +25,8 @@ const queryClient = new QueryClient({
 function RootNavigator() {
   const router = useRouter();
   const segments = useSegments();
+  const rootNavigationState = useRootNavigationState();
+  const navReady = Boolean(rootNavigationState?.key);
   const { hydrated, clinic, token, hydrate, refreshSession } = useAuthStore();
 
   useEffect(() => {
@@ -67,7 +68,7 @@ function RootNavigator() {
   }, [router]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !navReady) return;
     const segs: string[] = segments;
     const first = segs[0];
     // Allow deep link handler route to run freely
@@ -89,14 +90,10 @@ function RootNavigator() {
       return;
     }
 
-    if (inAuthGroup || !first) {
+    if (inAuthGroup || !first || first === '+not-found') {
       router.replace('/(tabs)/today');
     }
-  }, [hydrated, clinic, token, segments, router]);
-
-  if (!hydrated) {
-    return <LoadingView />;
-  }
+  }, [hydrated, navReady, clinic, token, segments, router]);
 
   return (
     <>
@@ -107,6 +104,7 @@ function RootNavigator() {
           animation: 'fade',
         }}
       >
+        <Stack.Screen name="index" />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="notifications" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
@@ -115,6 +113,7 @@ function RootNavigator() {
         <Stack.Screen name="lead/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="patient/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="clinic/[code]" />
+        <Stack.Screen name="+not-found" />
       </Stack>
       <SoftphoneOverlay />
       <DialerSheet />
