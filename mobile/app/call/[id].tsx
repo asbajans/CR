@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Audio } from 'expo-av';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
   ArrowLeft,
   MessageCircle,
@@ -27,6 +27,62 @@ function formatDur(sec: number) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function RecordingPlayer({
+  uri,
+  fallbackDuration,
+  label,
+}: {
+  uri: string;
+  fallbackDuration: number;
+  label: string;
+}) {
+  const player = useAudioPlayer({ uri });
+  const status = useAudioPlayerStatus(player);
+  const durationSec = status.duration > 0 ? status.duration : fallbackDuration;
+  const positionSec = status.currentTime || 0;
+
+  const toggle = async () => {
+    if (status.playing) {
+      player.pause();
+    } else {
+      if (status.didJustFinish || (durationSec > 0 && positionSec >= durationSec - 0.1)) {
+        await player.seekTo(0);
+      }
+      player.play();
+    }
+  };
+
+  return (
+    <Card style={{ gap: spacing.sm }}>
+      <Text style={typography.label}>{label}</Text>
+      <View style={styles.playerRow}>
+        <TouchableOpacity onPress={() => void toggle()} style={styles.playBtn}>
+          {status.playing ? (
+            <Pause size={18} color={colors.textOnAccent} />
+          ) : (
+            <Play size={18} color={colors.textOnAccent} />
+          )}
+        </TouchableOpacity>
+        <View style={{ flex: 1, gap: 6 }}>
+          <View style={styles.progressTrack}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0}%`,
+                },
+              ]}
+            />
+          </View>
+          <Text style={typography.caption}>
+            {formatDur(positionSec)} / {formatDur(durationSec)}
+          </Text>
+        </View>
+      </View>
+    </Card>
+  );
+}
+
 export default function CallDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useTranslation();
@@ -34,10 +90,6 @@ export default function CallDetailScreen() {
   const queryClient = useQueryClient();
   const startCall = useVoipStore((s) => s.startCall);
 
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [positionSec, setPositionSec] = useState(0);
-  const [durationSec, setDurationSec] = useState(0);
   const [notes, setNotes] = useState('');
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'danger' } | null>(null);
 
@@ -57,43 +109,6 @@ export default function CallDetailScreen() {
       setNotes(call.notes);
     }
   }, [call?.notes]);
-
-  useEffect(() => {
-    return () => {
-      if (soundRef.current) {
-        void soundRef.current.unloadAsync();
-      }
-    };
-  }, []);
-
-  const toggleAudio = async () => {
-    if (!call?.recordingUrl) return;
-    try {
-      if (!soundRef.current) {
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: call.recordingUrl },
-          { shouldPlay: true },
-          (status) => {
-            if (status.isLoaded) {
-              setPlaying(status.isPlaying);
-              setPositionSec((status.positionMillis || 0) / 1000);
-              setDurationSec((status.durationMillis || 0) / 1000);
-              if (status.didJustFinish) setPlaying(false);
-            }
-          }
-        );
-        soundRef.current = sound;
-        return;
-      }
-      if (playing) {
-        await soundRef.current.pauseAsync();
-      } else {
-        await soundRef.current.playAsync();
-      }
-    } catch (err) {
-      showToast(apiErrorMessage(err, t('common.error')), 'danger');
-    }
-  };
 
   const transcribeMutation = useMutation({
     mutationFn: async () =>
@@ -197,33 +212,11 @@ export default function CallDetailScreen() {
         </Card>
 
         {call.recordingUrl ? (
-          <Card style={{ gap: spacing.sm }}>
-            <Text style={typography.label}>{t('calls.recording')}</Text>
-            <View style={styles.playerRow}>
-              <TouchableOpacity onPress={() => void toggleAudio()} style={styles.playBtn}>
-                {playing ? (
-                  <Pause size={18} color={colors.textOnAccent} />
-                ) : (
-                  <Play size={18} color={colors.textOnAccent} />
-                )}
-              </TouchableOpacity>
-              <View style={{ flex: 1, gap: 6 }}>
-                <View style={styles.progressTrack}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      {
-                        width: `${durationSec > 0 ? Math.min(100, (positionSec / durationSec) * 100) : 0}%`,
-                      },
-                    ]}
-                  />
-                </View>
-                <Text style={typography.caption}>
-                  {formatDur(positionSec)} / {formatDur(durationSec || call.durationSec)}
-                </Text>
-              </View>
-            </View>
-          </Card>
+          <RecordingPlayer
+            uri={call.recordingUrl}
+            fallbackDuration={call.durationSec}
+            label={t('calls.recording')}
+          />
         ) : null}
 
         <Card style={{ gap: spacing.sm }}>

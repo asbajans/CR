@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { MessageCircle, Instagram, Send, Phone, MessageSquare, Mail, Globe, X } from 'lucide-react-native';
+import { MessageCircle, Camera, Send, Phone, MessageSquare, Mail, Globe, X } from 'lucide-react-native';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
 
 export function Screen({
@@ -30,7 +30,7 @@ export function Screen({
 }) {
   return (
     <SafeAreaView edges={edges} style={[styles.screen, style]}>
-      <StatusBar style="light" backgroundColor={colors.bg} />
+      <StatusBar style="light" />
       {children}
     </SafeAreaView>
   );
@@ -227,7 +227,7 @@ export function Avatar({
   const renderChannelIcon = () => {
     const c = (channel || '').toUpperCase();
     if (c === 'WHATSAPP') return <MessageCircle size={iconSize} color="#fff" />;
-    if (c === 'INSTAGRAM') return <Instagram size={iconSize} color="#fff" />;
+    if (c === 'INSTAGRAM') return <Camera size={iconSize} color="#fff" />;
     if (c === 'MESSENGER') return <Send size={iconSize} color="#fff" />;
     if (c === 'PBX') return <Phone size={iconSize} color="#fff" />;
     if (c === 'SMS') return <MessageSquare size={iconSize} color="#fff" />;
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   modalScrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(3, 6, 12, 0.72)',
   },
   modalSheet: {

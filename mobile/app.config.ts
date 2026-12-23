@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Okliva',
   slug: 'okliva-mobile',
   owner: 'ahmedsaidbulut',
-  version: '1.0.0',
+  version: '1.1.0',
   runtimeVersion: {
     policy: 'appVersion',
   },
@@ -13,12 +13,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     url: 'https://u.expo.dev/2169b29e-ed28-4512-bbd0-dc6963cd11d8',
   },
   orientation: 'portrait',
+  platforms: ['ios', 'android'],
   scheme: 'okliva',
   userInterfaceStyle: 'dark',
   backgroundColor: '#070B14',
-  splash: {
-    backgroundColor: '#070B14',
-  },
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'tr.com.okliva.mobile',
@@ -49,6 +47,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-localization',
     'expo-asset',
     'expo-font',
+    'expo-audio',
     [
       'expo-camera',
       {

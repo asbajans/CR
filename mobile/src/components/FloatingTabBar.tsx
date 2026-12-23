@@ -1,6 +1,5 @@
 import React from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar, MessageSquare, UserPlus, Users, CreditCard } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
@@ -12,16 +11,34 @@ export type TabBadges = {
   payments?: number;
 };
 
+type TabRoute = {
+  key: string;
+  name: string;
+  params?: object;
+};
+
+type TabBarInputProps = {
+  state: {
+    index: number;
+    routes: TabRoute[];
+  };
+  descriptors: Record<string, { options: { tabBarAccessibilityLabel?: string } }>;
+  emitter: {
+    emit: (event: { type: 'tabPress'; target: string; canPreventDefault: true }) => { defaultPrevented: boolean };
+  };
+  navigateToTab: (routeKey: string) => void;
+  visibleRoutes: string[];
+  badges?: TabBadges;
+};
+
 export function FloatingTabBar({
   state,
   descriptors,
-  navigation,
+  emitter,
+  navigateToTab,
   visibleRoutes,
   badges,
-}: BottomTabBarProps & {
-  visibleRoutes: string[];
-  badges?: TabBadges;
-}) {
+}: TabBarInputProps) {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
 
@@ -69,13 +86,13 @@ export function FloatingTabBar({
                 : undefined;
 
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
             });
             if (!isFocused && !event.defaultPrevented) {
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
 
