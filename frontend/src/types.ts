@@ -295,9 +295,18 @@ export type MessagingChannel = {
   integrationId?: string | null;
   defaultCampaignId?: string | null;
   autoCreateLead: boolean;
+  accessMode?: 'ALL_STAFF' | 'ASSIGNED_ONLY';
   isActive: boolean;
   integration?: { id: string; name: string; type: string; isActive?: boolean } | null;
   defaultCampaign?: { id: string; name: string } | null;
+  assignments?: Array<{
+    id: string;
+    userId: string;
+    canReply: boolean;
+    user: { id: string; name: string; email?: string; role: string };
+  }>;
+  unreadConversations?: number;
+  unreadMessages?: number;
   _count?: { conversations: number };
   createdAt?: string;
 };

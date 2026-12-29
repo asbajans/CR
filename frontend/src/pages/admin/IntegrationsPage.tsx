@@ -263,6 +263,15 @@ export const IntegrationsPage: React.FC = () => {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab') as Tab | null;
+    if (
+      requestedTab &&
+      ['overview', 'integrations', 'forms', 'campaigns', 'events', 'meta', 'metaHub', 'aiAds', 'waTemplates'].includes(
+        requestedTab
+      )
+    ) {
+      setActiveTab(requestedTab);
+    }
     const metaHub = params.get('metaHub');
     if (metaHub) {
       const message = params.get('message') || '';
@@ -317,7 +326,7 @@ export const IntegrationsPage: React.FC = () => {
     { key: 'forms', label: 'Site Formları' },
     { key: 'campaigns', label: 'Kampanyalar' },
     { key: 'events', label: 'Olaylar' },
-    { key: 'waTemplates', label: 'WhatsApp Şablon & Hatırlatma' },
+    { key: 'waTemplates', label: 'WhatsApp API, Kota & Şablonlar' },
     ...(!hideLocalMetaTab ? [{ key: 'meta' as Tab, label: 'Meta Reklamlar (Yerel)' }] : []),
   ];
 

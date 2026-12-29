@@ -15,6 +15,7 @@ import {
   centralWaStatus,
   forwardEvolutionWebhookToClient,
   getHubPublicStatus,
+  listCentralWaSessions,
   runCentralLlm,
   runCentralTranscribe,
   saveHubSettings,
@@ -580,13 +581,25 @@ publicAiProxyRouter.post(
 // 3) CENTRAL WHATSAPP QR PROXY (/api/v1/whatsapp-qr) — Managed inside Okliva!
 // ==========================================
 
+publicWaQrProxyRouter.get(
+  '/sessions',
+  asyncHandler(async (req: Request, res: Response) => {
+    const license = await authenticateActiveLicense(req, res, 'whatsappQr');
+    if (!license) return;
+    const sessions = await listCentralWaSessions(license);
+    res.json({ success: true, data: sessions });
+  })
+);
+
 publicWaQrProxyRouter.post(
   '/connect',
   asyncHandler(async (req: Request, res: Response) => {
     const license = await authenticateActiveLicense(req, res, 'whatsappQr');
     if (!license) return;
     const forceReset = Boolean(req.body?.forceReset);
-    const data = await centralWaConnect(license, forceReset);
+    const sessionKey = req.body?.sessionKey ? String(req.body.sessionKey) : undefined;
+    const label = req.body?.label ? String(req.body.label) : undefined;
+    const data = await centralWaConnect(license, forceReset, { sessionKey, label });
     res.json({ success: true, data });
   })
 );
@@ -596,7 +609,8 @@ publicWaQrProxyRouter.get(
   asyncHandler(async (req: Request, res: Response) => {
     const license = await authenticateActiveLicense(req, res, 'whatsappQr');
     if (!license) return;
-    const data = await centralWaStatus(license);
+    const sessionKey = req.query.sessionKey ? String(req.query.sessionKey) : undefined;
+    const data = await centralWaStatus(license, sessionKey);
     res.json({ success: true, data });
   })
 );
@@ -606,7 +620,9 @@ publicWaQrProxyRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const license = await authenticateActiveLicense(req, res, 'whatsappQr');
     if (!license) return;
-    await centralWaDisconnect(license);
+    const sessionKey = req.body?.sessionKey ? String(req.body.sessionKey) : undefined;
+    const deleteInstance = Boolean(req.body?.deleteInstance);
+    await centralWaDisconnect(license, sessionKey, deleteInstance);
     res.json({ success: true, data: { disconnected: true } });
   })
 );
@@ -616,8 +632,14 @@ publicWaQrProxyRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const license = await authenticateActiveLicense(req, res, 'whatsappQr');
     if (!license) return;
-    const body = z.object({ to: z.string().min(5), text: z.string().min(1).max(4000) }).parse(req.body);
-    const sent = await centralWaSendText(license, body.to, body.text);
+    const body = z
+      .object({
+        to: z.string().min(5),
+        text: z.string().min(1).max(4000),
+        sessionKey: z.string().optional(),
+      })
+      .parse(req.body);
+    const sent = await centralWaSendText(license, body.to, body.text, body.sessionKey);
     await logCentralUsage(license.id, 'WHATSAPP_QR_MESSAGE', 1, 'message', 'WhatsAppQR');
     res.json({ success: true, data: sent });
   })
@@ -629,8 +651,9 @@ publicWaQrProxyRouter.post(
     const license = await authenticateActiveLicense(req, res, 'whatsappQr');
     if (!license) return;
     const limit = Math.min(150, Math.max(10, Number(req.body?.limit || 80)));
-    const records = await centralWaFetchMessages(license, limit);
-    res.json({ success: true, data: { records, instanceName: license.waInstanceName } });
+    const sessionKey = req.body?.sessionKey ? String(req.body.sessionKey) : undefined;
+    const data = await centralWaFetchMessages(license, limit, sessionKey);
+    res.json({ success: true, data });
   })
 );
 
@@ -733,6 +756,18 @@ panelLicenseRouter.get(
             lastWebhookAt: true,
             lastError: true,
           },
+        },
+        waSessions: {
+          select: {
+            id: true,
+            slotKey: true,
+            instanceName: true,
+            label: true,
+            phoneNumber: true,
+            sessionStatus: true,
+            lastConnectedAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
         },
       },
     });

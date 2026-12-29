@@ -449,6 +449,7 @@ router.post(
       .object({
         customMessage: z.string().max(4000).optional(),
         includeOnlyRemaining: z.boolean().optional(),
+        channelId: z.string().uuid().optional().nullable(),
       })
       .parse(req.body || {});
 
@@ -457,6 +458,7 @@ router.post(
       customMessage: body.customMessage,
       includeOnlyRemaining: body.includeOnlyRemaining,
       sentById: req.user!.id,
+      channelId: body.channelId || null,
     });
     res.json({ success: true, data: result });
   })

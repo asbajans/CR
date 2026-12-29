@@ -144,6 +144,8 @@ export default function PanelLicensesPage() {
   const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
   const [inlineCodeDraft, setInlineCodeDraft] = useState('');
   const [codeSavingId, setCodeSavingId] = useState<string | null>(null);
+  const [qrLimitDrafts, setQrLimitDrafts] = useState<Record<string, string>>({});
+  const [qrLimitSavingId, setQrLimitSavingId] = useState<string | null>(null);
   const [usageModal, setUsageModal] = useState<{
     license: ClientLicense | null;
     events: ClientLicenseUsageEvent[];
@@ -246,6 +248,29 @@ export default function PanelLicensesPage() {
       setError(apiErrorMessage(err));
     } finally {
       setCodeSavingId(null);
+    }
+  };
+
+  const saveInlineQrLimit = async (lic: ClientLicense) => {
+    const raw = qrLimitDrafts[lic.id] ?? String(lic.quotas.whatsappSessionsLimit ?? 1);
+    const parsed = Math.floor(Number(raw));
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 50) {
+      setError('WhatsApp QR hat limiti 0 ile 50 arasında olmalıdır.');
+      return;
+    }
+    setQrLimitSavingId(lic.id);
+    setError('');
+    setNotice('');
+    try {
+      await contentApi.licenseUpdate(lic.id, {
+        quotas: { ...lic.quotas, whatsappSessionsLimit: parsed },
+      });
+      setNotice(`${lic.clientName} için WhatsApp QR hat limiti güncellendi: ${parsed}`);
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setQrLimitSavingId(null);
     }
   };
 
@@ -758,6 +783,51 @@ export default function PanelLicensesPage() {
                       </>
                     )}
                   </div>
+
+                  {/* Direct WhatsApp QR Line Limit control (Okliva Hub) */}
+                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs">
+                    <span className="font-semibold text-foreground">WhatsApp QR Hat Limiti:</span>
+                    <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                      Aktif: {lic.waSessions?.length ?? 0} / {lic.quotas.whatsappSessionsLimit ?? '∞'}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={qrLimitDrafts[lic.id] ?? String(lic.quotas.whatsappSessionsLimit ?? 1)}
+                      onChange={(e) => setQrLimitDrafts((prev) => ({ ...prev, [lic.id]: e.target.value }))}
+                      className="w-20 rounded-lg border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+                    />
+                    <button
+                      type="button"
+                      disabled={qrLimitSavingId === lic.id}
+                      onClick={() => void saveInlineQrLimit(lic)}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {qrLimitSavingId === lic.id ? '...' : 'Limiti Kaydet'}
+                    </button>
+                    {lic.waSessions && lic.waSessions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {lic.waSessions.map((s) => (
+                          <span
+                            key={s.id}
+                            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                s.sessionStatus === 'CONNECTED'
+                                  ? 'bg-emerald-500'
+                                  : s.sessionStatus === 'QR_READY'
+                                    ? 'bg-amber-500'
+                                    : 'bg-slate-400'
+                              }`}
+                            />
+                            {s.label || s.slotKey}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -1066,9 +1136,11 @@ export default function PanelLicensesPage() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-muted-foreground">WA QR Oturum Sayısı</label>
+                    <label className="text-xs text-muted-foreground">WA QR Hat Sayısı Limiti (Okliva Hub)</label>
                     <input
                       type="number"
+                      min={0}
+                      max={50}
                       value={form.quotas.whatsappSessionsLimit ?? ''}
                       onChange={(e) =>
                         setForm({

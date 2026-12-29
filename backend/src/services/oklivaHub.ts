@@ -1,4 +1,5 @@
-import { ClientLicense } from '@prisma/client';
+import crypto from 'crypto';
+import { ClientLicense, ClientLicenseWaSession } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { decryptConfig, encryptConfig, mergeSecrets, redactConfig } from '../lib/secrets';
 
@@ -450,9 +451,141 @@ export async function ensureInstanceNameForLicense(license: ClientLicense): Prom
   return instanceName;
 }
 
-export async function centralWaConnect(license: ClientLicense, forceReset = false) {
+export function getWaQrLinesLimit(license: ClientLicense): number {
+  const q = (license.quotas as Record<string, any> | null) || {};
+  const raw = q.whatsappSessionsLimit ?? q.maxWaQrLines;
+  if (raw === null || raw === undefined || raw === '') return 3;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 3;
+}
+
+export async function resolveWaSessionForLicense(
+  license: ClientLicense,
+  opts?: { sessionKey?: string | null; label?: string | null; createIfMissing?: boolean }
+): Promise<{ instanceName: string; sessionRow: ClientLicenseWaSession | null; isPrimary: boolean }> {
+  const rawKey = (opts?.sessionKey || '').trim();
+  const isLegacyPrimary = !rawKey || rawKey === 'okliva_whatsapp_qr' || rawKey === license.waInstanceName;
+  const maxLines = getWaQrLinesLimit(license);
+
+  if (isLegacyPrimary) {
+    if (opts?.createIfMissing && maxLines <= 0) {
+      const err = new Error('Bu lisans için QR WhatsApp hat limiti 0 olarak ayarlanmış. Okliva Hub lisans panelinden artırın.');
+      (err as Error & { statusCode?: number }).statusCode = 403;
+      throw err;
+    }
+    const instanceName = await ensureInstanceNameForLicense(license);
+    const slotKey = rawKey || 'okliva_whatsapp_qr';
+    const sessionRow = await prisma.clientLicenseWaSession
+      .upsert({
+        where: { instanceName },
+        create: {
+          licenseId: license.id,
+          slotKey,
+          instanceName,
+          label: opts?.label?.trim() || 'Ana WhatsApp (QR)',
+          phoneNumber: license.waPhoneNumber || null,
+          sessionStatus: license.waSessionStatus || 'IDLE',
+        },
+        update: {
+          ...(opts?.label?.trim() ? { label: opts.label.trim() } : {}),
+        },
+      })
+      .catch(() => null);
+    return { instanceName, sessionRow, isPrimary: true };
+  }
+
+  const existing = await prisma.clientLicenseWaSession.findFirst({
+    where: {
+      licenseId: license.id,
+      OR: [{ slotKey: rawKey }, { instanceName: rawKey }],
+    },
+  });
+  if (existing) {
+    if (opts?.label?.trim() && opts.label.trim() !== existing.label) {
+      const updated = await prisma.clientLicenseWaSession
+        .update({
+          where: { id: existing.id },
+          data: { label: opts.label.trim() },
+        })
+        .catch(() => existing);
+      return { instanceName: updated.instanceName, sessionRow: updated, isPrimary: false };
+    }
+    return { instanceName: existing.instanceName, sessionRow: existing, isPrimary: false };
+  }
+
+  if (opts?.createIfMissing) {
+    if (maxLines <= 0) {
+      const err = new Error('Bu lisans için QR WhatsApp hat limiti 0 olarak ayarlanmış. Okliva Hub lisans panelinden artırın.');
+      (err as Error & { statusCode?: number }).statusCode = 403;
+      throw err;
+    }
+    const currentCount = await prisma.clientLicenseWaSession.count({ where: { licenseId: license.id } });
+    if (currentCount >= maxLines) {
+      const err = new Error(
+        `Okliva Hub lisans limitinize ulaştınız: en fazla ${maxLines} adet QR WhatsApp hattı bağlayabilirsiniz.`
+      );
+      (err as Error & { statusCode?: number }).statusCode = 403;
+      throw err;
+    }
+    const slug = rawKey.toLowerCase().replace(/[^a-z0-9]/g, '').slice(-10) || crypto.randomBytes(4).toString('hex');
+    const instanceName = `okliva_${license.id.replace(/-/g, '').slice(0, 10)}_${slug}`;
+    const created = await prisma.clientLicenseWaSession.create({
+      data: {
+        licenseId: license.id,
+        slotKey: rawKey,
+        instanceName,
+        label: opts?.label?.trim() || rawKey,
+        sessionStatus: 'IDLE',
+      },
+    });
+    return { instanceName: created.instanceName, sessionRow: created, isPrimary: false };
+  }
+
+  return { instanceName: rawKey, sessionRow: null, isPrimary: false };
+}
+
+export async function listCentralWaSessions(license: ClientLicense) {
+  return prisma.clientLicenseWaSession.findMany({
+    where: { licenseId: license.id },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+async function syncWaSessionDbStatus(
+  license: ClientLicense,
+  resolved: { instanceName: string; sessionRow: ClientLicenseWaSession | null; isPrimary: boolean },
+  status: string
+) {
+  if (resolved.sessionRow) {
+    await prisma.clientLicenseWaSession
+      .update({
+        where: { id: resolved.sessionRow.id },
+        data: {
+          sessionStatus: status,
+          ...(status === 'CONNECTED' ? { lastConnectedAt: new Date() } : {}),
+        },
+      })
+      .catch(() => {});
+  }
+  if (resolved.isPrimary && status !== license.waSessionStatus) {
+    await prisma.clientLicense
+      .update({ where: { id: license.id }, data: { waSessionStatus: status } })
+      .catch(() => {});
+  }
+}
+
+export async function centralWaConnect(
+  license: ClientLicense,
+  forceReset = false,
+  opts?: { sessionKey?: string; label?: string }
+) {
   const cfg = await getHubRawConfig();
-  const instanceName = await ensureInstanceNameForLicense(license);
+  const resolved = await resolveWaSessionForLicense(license, {
+    sessionKey: opts?.sessionKey,
+    label: opts?.label,
+    createIfMissing: true,
+  });
+  const instanceName = resolved.instanceName;
   const webhookUrl = `${cfg.waWebhookBaseUrl}/api/v1/whatsapp-qr/evolution-webhook`;
 
   if (!forceReset) {
@@ -460,7 +593,7 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
       const st = await waReq(cfg, 'GET', `instance/connectionState/${encodeURIComponent(instanceName)}`, undefined, 4000);
       if (mapState(findStr(st, ['state', 'status', 'connectionStatus'])) === 'CONNECTED') {
         qrMemoryCache.delete(instanceName);
-        await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: 'CONNECTED' } });
+        await syncWaSessionDbStatus(license, resolved, 'CONNECTED');
         return {
           sessionId: instanceName,
           status: 'CONNECTED',
@@ -559,10 +692,7 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
     qrMemoryCache.set(instanceName, { qrCode, qrImageUrl, updatedAt: Date.now() });
   }
 
-  await prisma.clientLicense.update({
-    where: { id: license.id },
-    data: { waSessionStatus: status },
-  });
+  await syncWaSessionDbStatus(license, resolved, status);
 
   return {
     sessionId: instanceName,
@@ -573,9 +703,10 @@ export async function centralWaConnect(license: ClientLicense, forceReset = fals
   };
 }
 
-export async function centralWaStatus(license: ClientLicense) {
+export async function centralWaStatus(license: ClientLicense, sessionKey?: string) {
   const cfg = await getHubRawConfig();
-  const instanceName = await ensureInstanceNameForLicense(license);
+  const resolved = await resolveWaSessionForLicense(license, { sessionKey });
+  const instanceName = resolved.instanceName;
   const cached = qrMemoryCache.get(instanceName);
   const freshCached = cached && Date.now() - cached.updatedAt < 90_000 ? cached : null;
   try {
@@ -586,9 +717,7 @@ export async function centralWaStatus(license: ClientLicense) {
     } else if (freshCached?.qrImageUrl) {
       status = 'QR_READY';
     }
-    if (status !== license.waSessionStatus) {
-      await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: status } });
-    }
+    await syncWaSessionDbStatus(license, resolved, status);
     return {
       sessionId: instanceName,
       status,
@@ -599,7 +728,9 @@ export async function centralWaStatus(license: ClientLicense) {
   } catch {
     return {
       sessionId: instanceName,
-      status: freshCached?.qrImageUrl ? 'QR_READY' : license.waSessionStatus || 'IDLE',
+      status: freshCached?.qrImageUrl
+        ? 'QR_READY'
+        : resolved.sessionRow?.sessionStatus || (resolved.isPrimary ? license.waSessionStatus : 'IDLE') || 'IDLE',
       qrCode: freshCached?.qrCode || null,
       qrImageUrl: freshCached?.qrImageUrl || null,
       bridgeOnline: false,
@@ -607,18 +738,39 @@ export async function centralWaStatus(license: ClientLicense) {
   }
 }
 
-export async function centralWaDisconnect(license: ClientLicense) {
+export async function centralWaDisconnect(
+  license: ClientLicense,
+  sessionKey?: string,
+  deleteInstance = false
+) {
   const cfg = await getHubRawConfig();
-  const instanceName = await ensureInstanceNameForLicense(license);
+  const resolved = await resolveWaSessionForLicense(license, { sessionKey });
+  const instanceName = resolved.instanceName;
+  qrMemoryCache.delete(instanceName);
   await waReq(cfg, 'DELETE', `instance/logout/${encodeURIComponent(instanceName)}`, undefined, 8000).catch(async () => {
     await waReq(cfg, 'POST', `instance/logout/${encodeURIComponent(instanceName)}`, undefined, 8000).catch(() => {});
   });
-  await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: 'DISCONNECTED' } });
+  if (deleteInstance) {
+    await waReq(cfg, 'DELETE', `instance/delete/${encodeURIComponent(instanceName)}`, undefined, 8000).catch(() => {});
+    if (resolved.sessionRow && !resolved.isPrimary) {
+      await prisma.clientLicenseWaSession.delete({ where: { id: resolved.sessionRow.id } }).catch(() => {});
+    } else {
+      await syncWaSessionDbStatus(license, resolved, 'DISCONNECTED');
+    }
+    return;
+  }
+  await syncWaSessionDbStatus(license, resolved, 'DISCONNECTED');
 }
 
-export async function centralWaSendText(license: ClientLicense, to: string, text: string) {
+export async function centralWaSendText(
+  license: ClientLicense,
+  to: string,
+  text: string,
+  sessionKey?: string
+) {
   const cfg = await getHubRawConfig();
-  const instanceName = await ensureInstanceNameForLicense(license);
+  const resolved = await resolveWaSessionForLicense(license, { sessionKey });
+  const instanceName = resolved.instanceName;
   const number = to.replace(/@.*/, '').replace(/\D/g, '');
   const resp = await waReq<any>(cfg, 'POST', `message/sendText/${encodeURIComponent(instanceName)}`, {
     number,
@@ -631,30 +783,44 @@ export async function centralWaSendText(license: ClientLicense, to: string, text
   };
 }
 
-export async function centralWaFetchMessages(license: ClientLicense, limit = 80) {
+export async function centralWaFetchMessages(
+  license: ClientLicense,
+  limit = 80,
+  sessionKey?: string
+) {
   const cfg = await getHubRawConfig();
-  const instanceName = await ensureInstanceNameForLicense(license);
+  const resolved = await resolveWaSessionForLicense(license, { sessionKey });
+  const instanceName = resolved.instanceName;
   const data = await waReq<any>(cfg, 'POST', `chat/findMessages/${encodeURIComponent(instanceName)}`, {
     where: {},
     page: 1,
     offset: limit,
   });
-  return Array.isArray(data?.messages?.records)
-    ? data.messages.records
-    : Array.isArray(data?.records)
-      ? data.records
-      : Array.isArray(data)
-        ? data
-        : [];
+  return {
+    instanceName,
+    records: Array.isArray(data?.messages?.records)
+      ? data.messages.records
+      : Array.isArray(data?.records)
+        ? data.records
+        : Array.isArray(data)
+          ? data
+          : [],
+  };
 }
 
 export async function forwardEvolutionWebhookToClient(body: any) {
   const instanceName = String(body?.instance || body?.data?.instance || body?.instanceName || '').trim();
   if (!instanceName) return;
 
-  const license = await prisma.clientLicense.findUnique({ where: { waInstanceName: instanceName } });
+  const sessionRow = await prisma.clientLicenseWaSession.findUnique({
+    where: { instanceName },
+    include: { license: true },
+  });
+  const license =
+    sessionRow?.license || (await prisma.clientLicense.findUnique({ where: { waInstanceName: instanceName } }));
   if (!license) return;
 
+  const isPrimary = license.waInstanceName === instanceName;
   const ev = String(body?.event || body?.eventType || '').toLowerCase();
   if (ev.includes('qrcode')) {
     const qrBase64 = findStr(body?.data || body, ['base64', 'qrBase64']);
@@ -662,13 +828,13 @@ export async function forwardEvolutionWebhookToClient(body: any) {
     const qrImageUrl = buildQrUrl(qrCode, qrBase64);
     if (qrImageUrl || qrCode) {
       qrMemoryCache.set(instanceName, { qrCode, qrImageUrl, updatedAt: Date.now() });
-      await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: 'QR_READY' } });
+      await syncWaSessionDbStatus(license, { instanceName, sessionRow, isPrimary }, 'QR_READY');
     }
   }
   if (ev.includes('connection')) {
     const status = mapState(findStr(body?.data || body, ['state', 'status', 'connectionStatus']));
     if (status === 'CONNECTED') qrMemoryCache.delete(instanceName);
-    await prisma.clientLicense.update({ where: { id: license.id }, data: { waSessionStatus: status } });
+    await syncWaSessionDbStatus(license, { instanceName, sessionRow, isPrimary }, status);
   }
 
   const targetBase = (license.lastInstanceUrl || license.instanceUrl || '').trim().replace(/\/+$/, '');

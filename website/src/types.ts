@@ -200,6 +200,15 @@ export type ClientLicense = {
   entitlements: LicenseEntitlements;
   quotas: LicenseQuotas;
   metaConnection?: ClientMetaConnectionSummary | null;
+  waSessions?: Array<{
+    id: string;
+    slotKey: string;
+    instanceName: string;
+    label: string | null;
+    phoneNumber: string | null;
+    sessionStatus: string;
+    lastConnectedAt: string | null;
+  }>;
   validUntil?: string | null;
   lastHeartbeatAt?: string | null;
   notes?: string | null;

@@ -20,6 +20,7 @@ export const ROUTES = {
   APPOINTMENTS: '/appointments',
   LEADS: '/leads',
   MESSAGING: '/messages',
+  CHANNELS: '/channels',
   TELEPHONY: '/telephony',
   TREATMENT: '/treatment',
   INVOICES: '/invoices',
